@@ -211,7 +211,7 @@ class OverlayCaptureService : Service() {
         val costRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (cost in 1..8) {
             val button = Button(this).apply {
-                text = "-$" + cost
+                text = "-" + cost
                 textSize = 11f
                 setPadding(2, 0, 2, 0)
                 minWidth = 0
