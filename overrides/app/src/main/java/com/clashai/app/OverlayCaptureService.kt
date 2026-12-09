@@ -42,7 +42,6 @@ class OverlayCaptureService : Service() {
     private var overlay: android.view.View? = null
     private var statusText: TextView? = null
     private var elixirText: TextView? = null
-    private var elixirBar: ProgressBar? = null
 
     private var imageThread: HandlerThread? = null
     private var imageHandler: Handler? = null
@@ -50,15 +49,7 @@ class OverlayCaptureService : Service() {
     private var lastProcessedAt = 0L
     private var processedFrames = 0L
 
-    // Prototype estimate: start the overlay at the beginning of the match.
-    private var matchStartedAt = 0L
-    private val recordedOpponentCosts = mutableListOf<Int>()
-    private val estimateTicker = object : Runnable {
-        override fun run() {
-            updateElixirEstimate()
-            mainHandler.postDelayed(this, 500L)
-        }
-    }
+    // Card recognition and a reliable elixir estimate are not implemented yet.
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -98,8 +89,6 @@ class OverlayCaptureService : Service() {
             val width = metrics.widthPixels.coerceAtLeast(1)
             val height = metrics.heightPixels.coerceAtLeast(1)
             val density = metrics.densityDpi
-            matchStartedAt = SystemClock.elapsedRealtime()
-            mainHandler.post(estimateTicker)
 
             imageThread = HandlerThread("ClashAI-LocalImageProcessing").also { it.start() }
             imageHandler = Handler(imageThread!!.looper)
@@ -168,85 +157,35 @@ class OverlayCaptureService : Service() {
         }
     }
 
-    // Starts at 5 elixir; uses an estimated regeneration rate.
-    // Opponent card costs are entered manually until automatic recognition is added.
-    private fun updateElixirEstimate() {
-        if (matchStartedAt == 0L) return
-        val elapsed = ((SystemClock.elapsedRealtime() - matchStartedAt) / 1000L).coerceAtLeast(0L)
-        val normalSeconds = elapsed.coerceAtMost(120L)
-        val doubleSeconds = (elapsed - 120L).coerceAtLeast(0L)
-        val generated = normalSeconds / 2.8 + doubleSeconds / 1.4
-        val spent = recordedOpponentCosts.sum()
-        val estimate = (5.0 + generated - spent).coerceIn(0.0, 10.0)
-        elixirText?.text = "إكسير الخصم التقديري: " + String.format(java.util.Locale.US, "%.1f", estimate) + " / 10"
-        elixirBar?.progress = (estimate * 10).toInt()
-    }
-
     private fun showOverlay() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val density = resources.displayMetrics.density
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(18, 10, 18, 10)
-            setBackgroundColor(0xEE17231F.toInt())
+            setPadding((8 * density).toInt(), (5 * density).toInt(), (8 * density).toInt(), (5 * density).toInt())
+            setBackgroundColor(0xE817231F.toInt())
         }
         val title = TextView(this).apply {
-            text = "Clash AI | فحص الشاشة محلياً"
-            textSize = 14f
+            text = "Clash AI"
+            textSize = 11f
             setTextColor(0xFFFFFFFF.toInt())
         }
         elixirText = TextView(this).apply {
-            text = "إكسير الخصم التقديري: 5.0 / 10"
-            textSize = 19f
+            text = "إكسير الخصم: غير محسوب"
+            textSize = 13f
             setTextColor(0xFFFFFFFF.toInt())
         }
-        elixirBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 50
-        }
-        val hint = TextView(this).apply {
-            text = "عند لعب الخصم بطاقة، اضغط كلفتها لتسجيلها"
-            textSize = 11f
-            setTextColor(0xFFB8D7C8.toInt())
-        }
-        val costRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (cost in 1..8) {
-            val button = Button(this).apply {
-                text = "-" + cost
-                textSize = 11f
-                setPadding(2, 0, 2, 0)
-                minWidth = 0
-                setOnClickListener {
-                    recordedOpponentCosts.add(cost)
-                    updateElixirEstimate()
-                }
-            }
-            costRow.addView(button, LinearLayout.LayoutParams(0, 44, 1f))
-        }
-        val undoButton = Button(this).apply {
-            text = "تراجع عن آخر بطاقة"
-            textSize = 11f
-            setOnClickListener {
-                if (recordedOpponentCosts.isNotEmpty()) {
-                    recordedOpponentCosts.removeAt(recordedOpponentCosts.lastIndex)
-                    updateElixirEstimate()
-                }
-            }
-        }
         statusText = TextView(this).apply {
-            text = "بانتظار أول إطار للتحليل المحلي"
-            textSize = 10f
+            text = "التقاط الشاشة محلياً يعمل — التعرف على البطاقات قيد التطوير"
+            textSize = 9f
             setTextColor(0xFFB8D7C8.toInt())
         }
         root.addView(title)
         root.addView(elixirText)
-        root.addView(elixirBar)
-        root.addView(hint)
-        root.addView(costRow)
-        root.addView(undoButton)
         root.addView(statusText)
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+            (240 * density).toInt(),
             WindowManager.LayoutParams.WRAP_CONTENT,
             if (Build.VERSION.SDK_INT >= 26)
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -257,8 +196,9 @@ class OverlayCaptureService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 24
+            gravity = Gravity.TOP or Gravity.END
+            x = (6 * density).toInt()
+            y = (24 * density).toInt()
         }
         try {
             windowManager?.addView(root, params)
@@ -290,14 +230,12 @@ class OverlayCaptureService : Service() {
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(estimateTicker)
         try {
             overlay?.let { windowManager?.removeView(it) }
         } catch (_: Exception) {
         }
         statusText = null
         elixirText = null
-        elixirBar = null
         virtualDisplay?.release()
         imageReader?.close()
         projection?.stop()
