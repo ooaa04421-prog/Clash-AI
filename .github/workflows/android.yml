@@ -31,7 +31,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.9'
 
       - name: Build APK
         run: gradle -p "$PROJECT_DIR" assembleDebug
@@ -41,4 +41,4 @@ jobs:
         with:
           name: Clash-AI-APK
           path: project/**/build/outputs/apk/debug/*.apk
-
+          if-no-files-found: error
