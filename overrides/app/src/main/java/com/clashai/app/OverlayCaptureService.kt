@@ -42,6 +42,7 @@ class OverlayCaptureService : Service() {
     private var overlay: android.view.View? = null
     private var statusText: TextView? = null
     private var elixirText: TextView? = null
+    private var elixirBar: ProgressBar? = null
 
     private var imageThread: HandlerThread? = null
     private var imageHandler: Handler? = null
@@ -171,9 +172,15 @@ class OverlayCaptureService : Service() {
             setTextColor(0xFFFFFFFF.toInt())
         }
         elixirText = TextView(this).apply {
-            text = "إكسير الخصم: غير محسوب"
-            textSize = 13f
+            text = "إكسير الخصم: بانتظار التعرّف"
+            textSize = 12f
             setTextColor(0xFFFFFFFF.toInt())
+        }
+        // Empty placeholder only; no false elixir value is displayed.
+        elixirBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(0xFF8B96A8.toInt())
         }
         statusText = TextView(this).apply {
             text = "التقاط الشاشة محلياً يعمل — التعرف على البطاقات قيد التطوير"
@@ -182,6 +189,9 @@ class OverlayCaptureService : Service() {
         }
         root.addView(title)
         root.addView(elixirText)
+        root.addView(elixirBar, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, (4 * density).toInt()
+        ))
         root.addView(statusText)
 
         val params = WindowManager.LayoutParams(
@@ -236,6 +246,7 @@ class OverlayCaptureService : Service() {
         }
         statusText = null
         elixirText = null
+        elixirBar = null
         virtualDisplay?.release()
         imageReader?.close()
         projection?.stop()
