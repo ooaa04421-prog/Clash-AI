@@ -1,3 +1,4 @@
+
 name: Build Clash AI APK
 
 on:
@@ -26,10 +27,19 @@ jobs:
       - name: Extract Android source
         run: |
           mkdir -p project
-          unzip -q Clash-Al-v0.1-source.zip -d project
-          PROJECT_DIR=$(find project \( -name settings.gradle -o -name settings.gradle.kts \) | head -1 | xargs dirname)
+          ZIP_FILE=$(find . -maxdepth 1 -type f -iname '*.zip' -print -quit)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: No ZIP file found"
+            exit 1
+          fi
+          echo "Found source archive: $ZIP_FILE"
+          unzip -q "$ZIP_FILE" -d project
+          PROJECT_DIR=$(find project \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit | xargs dirname)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Android project not found"
+            exit 1
+          fi
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
-          echo "Project directory: $PROJECT_DIR"
 
       - name: Apply source overrides
         run: |
