@@ -1,4 +1,3 @@
-
 name: Build Clash AI APK
 
 on:
@@ -28,13 +27,26 @@ jobs:
         run: |
           mkdir -p project
           unzip -q Clash-Al-v0.1-source.zip -d project
-          PROJECT_DIR=$(find project -name settings.gradle -o -name settings.gradle.kts | head -1 | xargs dirname)
+          PROJECT_DIR=$(find project \( -name settings.gradle -o -name settings.gradle.kts \) | head -1 | xargs dirname)
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "Project directory: $PROJECT_DIR"
 
       - name: Apply source overrides
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/java/com/clashai/app"
           cp overrides/app/src/main/java/com/clashai/app/OverlayCaptureService.kt "$PROJECT_DIR/app/src/main/java/com/clashai/app/OverlayCaptureService.kt"
+
+      - name: Add ONNX model and runtime
+        run: |
+          mkdir -p "$PROJECT_DIR/app/src/main/assets"
+          cp best.onnx "$PROJECT_DIR/app/src/main/assets/best.onnx"
+          cat >> "$PROJECT_DIR/app/build.gradle" <<'EOF'
+
+          dependencies {
+              implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'
+          }
+          EOF
+          ls -lh "$PROJECT_DIR/app/src/main/assets/best.onnx"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
