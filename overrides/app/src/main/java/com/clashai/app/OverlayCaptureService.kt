@@ -116,8 +116,8 @@ class OverlayCaptureService : Service() {
         }
     }
 
-    // Samples the captured luminance plane locally. This is a pipeline test only,
-    // not card recognition and not an elixir measurement.
+    // Crop the gameplay arena using normalized bounds from the supplied
+    // portrait screenshot. This is local preprocessing, not card detection.
     private fun processFrameLocally(image: Image) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastProcessedAt < 500L) return
@@ -129,32 +129,40 @@ class OverlayCaptureService : Service() {
         val pixelStride = plane.pixelStride
         val width = image.width
         val height = image.height
-        if (width < 1 || height < 1 || rowStride < 1 || pixelStride < 1) return
+        if (width < 1 || height < 1 || rowStride < 1 || pixelStride < 3) return
 
-        var total = 0L
+        // Exclude the top player banner/timer and bottom cards/elixir bar.
+        val left = (width * 0.025f).toInt().coerceIn(0, width - 1)
+        val right = (width * 0.975f).toInt().coerceIn(left + 1, width)
+        val top = (height * 0.115f).toInt().coerceIn(0, height - 1)
+        val bottom = (height * 0.842f).toInt().coerceIn(top + 1, height)
+
+        var totalLuminance = 0L
         var samples = 0
         val columns = 24
         val rows = 14
-
         for (row in 0 until rows) {
-            val y = ((row + 1) * height / (rows + 1)).coerceIn(0, height - 1)
+            val y = (top + (row + 1) * (bottom - top) / (rows + 1))
+                .coerceIn(top, bottom - 1)
             for (column in 0 until columns) {
-                val x = ((column + 1) * width / (columns + 1)).coerceIn(0, width - 1)
+                val x = (left + (column + 1) * (right - left) / (columns + 1))
+                    .coerceIn(left, right - 1)
                 val index = y * rowStride + x * pixelStride
-                if (index >= 0 && index < buffer.limit()) {
-                    total += (buffer.get(index).toInt() and 0xFF)
+                if (index >= 0 && index + 2 < buffer.limit()) {
+                    val red = buffer.get(index).toInt() and 0xFF
+                    val green = buffer.get(index + 1).toInt() and 0xFF
+                    val blue = buffer.get(index + 2).toInt() and 0xFF
+                    totalLuminance += (0.299 * red + 0.587 * green + 0.114 * blue).toLong()
                     samples++
                 }
             }
         }
-
         if (samples == 0) return
-        val averageLuminance = (total / samples).toInt()
+        val averageLuminance = (totalLuminance / samples).toInt()
         processedFrames++
-
         mainHandler.post {
             statusText?.text =
-                "المعالجة المحلية تعمل • إطارات: $processedFrames • إضاءة الصورة: $averageLuminance"
+                "فحص الساحة محلياً • إطارات: $processedFrames • إضاءة: $averageLuminance"
         }
     }
 
