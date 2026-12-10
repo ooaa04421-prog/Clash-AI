@@ -5,7 +5,10 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - main
+      - onnx-integration
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -23,8 +26,8 @@ jobs:
 
       - name: Extract Android source
         run: |
-          mkdir project
-          unzip Clash-AI-v0.1-source.zip -d project
+          mkdir -p project
+          unzip -q Clash-Al-v0.1-source.zip -d project
           PROJECT_DIR=$(find project -name settings.gradle -o -name settings.gradle.kts | head -1 | xargs dirname)
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
 
