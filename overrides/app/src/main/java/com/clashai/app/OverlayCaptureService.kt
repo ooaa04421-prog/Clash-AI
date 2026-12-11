@@ -41,6 +41,7 @@ class OverlayCaptureService : Service() {
     private var windowManager: WindowManager? = null
     private var overlay: android.view.View? = null
     private var statusText: TextView? = null
+    private var cardsText: TextView? = null
     private var elixirText: TextView? = null
     private var elixirBar: ProgressBar? = null
 
@@ -49,8 +50,8 @@ class OverlayCaptureService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastProcessedAt = 0L
     private var processedFrames = 0L
-
-    // Card recognition and a reliable elixir estimate are not implemented yet.
+    private var detector: OnnxCardDetector? = null
+    private var detectorError: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -116,53 +117,46 @@ class OverlayCaptureService : Service() {
         }
     }
 
-    // Crop the gameplay arena using normalized bounds from the supplied
-    // portrait screenshot. This is local preprocessing, not card detection.
+    // Run the current 8-class ONNX model locally on the captured gameplay area.
     private fun processFrameLocally(image: Image) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastProcessedAt < 500L) return
         lastProcessedAt = now
 
-        val plane = image.planes.firstOrNull() ?: return
-        val buffer = plane.buffer
-        val rowStride = plane.rowStride
-        val pixelStride = plane.pixelStride
-        val width = image.width
-        val height = image.height
-        if (width < 1 || height < 1 || rowStride < 1 || pixelStride < 3) return
-
-        // Exclude the top player banner/timer and bottom cards/elixir bar.
-        val left = (width * 0.025f).toInt().coerceIn(0, width - 1)
-        val right = (width * 0.975f).toInt().coerceIn(left + 1, width)
-        val top = (height * 0.115f).toInt().coerceIn(0, height - 1)
-        val bottom = (height * 0.842f).toInt().coerceIn(top + 1, height)
-
-        var totalLuminance = 0L
-        var samples = 0
-        val columns = 24
-        val rows = 14
-        for (row in 0 until rows) {
-            val y = (top + (row + 1) * (bottom - top) / (rows + 1))
-                .coerceIn(top, bottom - 1)
-            for (column in 0 until columns) {
-                val x = (left + (column + 1) * (right - left) / (columns + 1))
-                    .coerceIn(left, right - 1)
-                val index = y * rowStride + x * pixelStride
-                if (index >= 0 && index + 2 < buffer.limit()) {
-                    val red = buffer.get(index).toInt() and 0xFF
-                    val green = buffer.get(index + 1).toInt() and 0xFF
-                    val blue = buffer.get(index + 2).toInt() and 0xFF
-                    totalLuminance += (0.299 * red + 0.587 * green + 0.114 * blue).toLong()
-                    samples++
-                }
+        try {
+            if (detector == null && detectorError == null) {
+                detector = OnnxCardDetector(applicationContext)
             }
-        }
-        if (samples == 0) return
-        val averageLuminance = (totalLuminance / samples).toInt()
-        processedFrames++
-        mainHandler.post {
-            statusText?.text =
-                "فحص الساحة محلياً • إطارات: $processedFrames • إضاءة: $averageLuminance"
+            val engine = detector ?: return
+            val detections = engine.detect(image)
+            processedFrames++
+
+            val summary = detections
+                .groupBy { it.name }
+                .map { (name, matches) -> name to (matches.maxOfOrNull { it.confidence } ?: 0f) }
+                .sortedByDescending { it.second }
+                .take(4)
+                .joinToString(" • ") { (name, confidence) ->
+                    "$name ${(confidence * 100).toInt()}%"
+                }
+
+            mainHandler.post {
+                cardsText?.text = if (summary.isBlank()) {
+                    "البطاقات المكتشفة: لا توجد قراءة واضحة"
+                } else {
+                    "البطاقات: $summary"
+                }
+                statusText?.text = "تعرف محلي يعمل • إطارات مفحوصة: $processedFrames"
+            }
+        } catch (error: Exception) {
+            if (detector == null) {
+                detectorError = error.message ?: "تعذر تحميل النموذج"
+            }
+            val message = detectorError ?: (error.message ?: "خطأ في التعرف")
+            mainHandler.post {
+                cardsText?.text = "تعذر تشغيل التعرف المحلي"
+                statusText?.text = message.take(100)
+            }
         }
     }
 
@@ -180,7 +174,7 @@ class OverlayCaptureService : Service() {
             setTextColor(0xFFFFFFFF.toInt())
         }
         elixirText = TextView(this).apply {
-            text = "إكسير الخصم: بانتظار التعرّف"
+            text = "إكسير الخصم: بانتظار رصد لعب موثوق"
             textSize = 12f
             setTextColor(0xFFFFFFFF.toInt())
         }
@@ -190,6 +184,11 @@ class OverlayCaptureService : Service() {
             progress = 0
             progressTintList = android.content.res.ColorStateList.valueOf(0xFF8B96A8.toInt())
         }
+        cardsText = TextView(this).apply {
+            text = "البطاقات المكتشفة: جارٍ تحميل النموذج"
+            textSize = 9f
+            setTextColor(0xFFFFFFFF.toInt())
+        }
         statusText = TextView(this).apply {
             text = "التقاط الشاشة محلياً يعمل — التعرف على البطاقات قيد التطوير"
             textSize = 9f
@@ -197,6 +196,7 @@ class OverlayCaptureService : Service() {
         }
         root.addView(title)
         root.addView(elixirText)
+        root.addView(cardsText)
         root.addView(elixirBar, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, (4 * density).toInt()
         ))
@@ -253,11 +253,16 @@ class OverlayCaptureService : Service() {
         } catch (_: Exception) {
         }
         statusText = null
+        cardsText = null
         elixirText = null
         elixirBar = null
         virtualDisplay?.release()
         imageReader?.close()
         projection?.stop()
+        imageHandler?.post {
+            try { detector?.close() } catch (_: Exception) {}
+            detector = null
+        }
         imageThread?.quitSafely()
         imageThread = null
         imageHandler = null
