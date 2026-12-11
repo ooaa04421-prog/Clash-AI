@@ -117,7 +117,7 @@ class OverlayCaptureService : Service() {
         }
     }
 
-    // Run the current 8-class ONNX model locally on the captured gameplay area.
+    // Run the configured ONNX model locally on the captured gameplay area.
     private fun processFrameLocally(image: Image) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastProcessedAt < 500L) return
