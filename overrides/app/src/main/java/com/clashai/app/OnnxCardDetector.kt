@@ -20,10 +20,11 @@ internal data class CardDetection(
 )
 
 /**
- * Local YOLOv8 ONNX detector for the current 8-class model.
+ * Local YOLOv8 ONNX detector. Class count is driven by card_labels.txt.
  *
  * Input: RGB float tensor [1, 3, 640, 640], values normalized to 0..1.
  * Output: YOLOv8 raw head [1, 4 + classCount, 8400].
+ * The model and labels must be trained/exported with the same class order.
  */
 internal class OnnxCardDetector(context: Context) : AutoCloseable {
     companion object {
@@ -46,7 +47,7 @@ internal class OnnxCardDetector(context: Context) : AutoCloseable {
     private val session: OrtSession
 
     init {
-        require(labels.size == 8) { "The current ONNX model requires exactly 8 class labels." }
+        require(labels.isNotEmpty()) { "card_labels.txt contains no class labels." }
         val modelBytes = context.assets.open("best.onnx").use { it.readBytes() }
         val options = OrtSession.SessionOptions()
         options.setIntraOpNumThreads(2)
@@ -72,6 +73,12 @@ internal class OnnxCardDetector(context: Context) : AutoCloseable {
                 val outputTensor = outputs[0] as? OnnxTensor
                     ?: return emptyList()
                 val output = outputTensor.floatBuffer
+                val expectedValues = (4 + labels.size) * CANDIDATE_COUNT
+                if (output.capacity() != expectedValues) {
+                    throw IllegalStateException(
+                        "Model output does not match labels: expected $expectedValues values for ${labels.size} classes, got ${output.capacity()}."
+                    )
+                }
                 if (output.capacity() < (4 + labels.size) * CANDIDATE_COUNT) {
                     return emptyList()
                 }
@@ -144,7 +151,6 @@ internal class OnnxCardDetector(context: Context) : AutoCloseable {
     }
 
     private fun decode(output: FloatBuffer): List<CardDetection> {
-        val channelCount = 4 + labels.size
         val candidates = ArrayList<CardDetection>()
         for (index in 0 until CANDIDATE_COUNT) {
             var bestClass = -1
