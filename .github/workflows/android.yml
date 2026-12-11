@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - onnx-integration
+      - onnx-inference-engine
 
 permissions:
   contents: read
@@ -45,11 +45,13 @@ jobs:
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/java/com/clashai/app"
           cp overrides/app/src/main/java/com/clashai/app/OverlayCaptureService.kt "$PROJECT_DIR/app/src/main/java/com/clashai/app/OverlayCaptureService.kt"
+          cp overrides/app/src/main/java/com/clashai/app/OnnxCardDetector.kt "$PROJECT_DIR/app/src/main/java/com/clashai/app/OnnxCardDetector.kt"
 
       - name: Add ONNX model and runtime
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/assets"
           cp best.onnx "$PROJECT_DIR/app/src/main/assets/best.onnx"
+          cp overrides/app/src/main/assets/card_labels.txt "$PROJECT_DIR/app/src/main/assets/card_labels.txt"
           cat >> "$PROJECT_DIR/app/build.gradle" <<'EOF'
 
           dependencies {
