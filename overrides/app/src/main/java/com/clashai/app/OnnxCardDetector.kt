@@ -28,8 +28,8 @@ internal data class CardDetection(
  */
 internal class OnnxCardDetector(context: Context) : AutoCloseable {
     companion object {
-        private const val INPUT_SIZE = 640
-        private const val CANDIDATE_COUNT = 8400
+        private const val INPUT_SIZE = 800
+        private const val CANDIDATE_COUNT = 13125
         private const val CONFIDENCE_THRESHOLD = 0.40f
         private const val NMS_IOU_THRESHOLD = 0.70f
         private const val MAX_DETECTIONS = 30
