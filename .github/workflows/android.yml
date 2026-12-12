@@ -1,11 +1,11 @@
 
-name: Build Clash AI APK
+name: Build Clash AI APK - v10 Test
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - onnx-inference-engine
+      - v10-model-test
 
 permissions:
   contents: read
@@ -32,14 +32,13 @@ jobs:
             echo "ERROR: No ZIP file found"
             exit 1
           fi
-          echo "Found source archive: $ZIP_FILE"
           unzip -q "$ZIP_FILE" -d project
           PROJECT_DIR=$(find project \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit | xargs dirname)
           if [ -z "$PROJECT_DIR" ]; then
             echo "ERROR: Android project not found"
             exit 1
           fi
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Apply source overrides
         run: |
@@ -47,18 +46,37 @@ jobs:
           cp overrides/app/src/main/java/com/clashai/app/OverlayCaptureService.kt "$PROJECT_DIR/app/src/main/java/com/clashai/app/OverlayCaptureService.kt"
           cp overrides/app/src/main/java/com/clashai/app/OnnxCardDetector.kt "$PROJECT_DIR/app/src/main/java/com/clashai/app/OnnxCardDetector.kt"
 
-      - name: Add ONNX model and runtime
+      - name: Download v10 ONNX model and add runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/assets"
-          cp best.onnx "$PROJECT_DIR/app/src/main/assets/best.onnx"
+
+          curl -fL \
+            -H "Accept: application/octet-stream" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/867157158" \
+            -o "$PROJECT_DIR/app/src/main/assets/best.onnx"
+
+          MODEL_SIZE=$(stat -c%s "$PROJECT_DIR/app/src/main/assets/best.onnx")
+          echo "Downloaded model size: $MODEL_SIZE bytes"
+
+          if [ "$MODEL_SIZE" -lt 40000000 ]; then
+            echo "ERROR: Downloaded model is too small"
+            exit 1
+          fi
+
           cp overrides/app/src/main/assets/card_labels.txt "$PROJECT_DIR/app/src/main/assets/card_labels.txt"
+
           cat >> "$PROJECT_DIR/app/build.gradle" <<'EOF'
 
           dependencies {
               implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'
           }
           EOF
-          ls -lh "$PROJECT_DIR/app/src/main/assets/best.onnx"
+
+          ls -lh "$PROJECT_DIR/app/src/main/assets/"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -71,6 +89,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Clash-AI-APK
+          name: Clash-AI-v10-Test-APK
           path: project/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
