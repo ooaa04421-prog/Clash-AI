@@ -45,8 +45,7 @@ class OverlayCaptureService : Service() {
         private const val CROP_TOP = 33
         private const val CROP_WIDTH = 352
         private const val CROP_HEIGHT = 480
-        private const val INFERENCE_INTERVAL_MS = 180L
-        private const val SPELL_INFERENCE_INTERVAL_MS = 420L
+        private const val INFERENCE_INTERVAL_MS = 300L
     }
 
     private var projection: MediaProjection? = null
@@ -61,9 +60,7 @@ class OverlayCaptureService : Service() {
     private val enemyCardSlots = mutableListOf<TextView>()
     private val playedEnemyCards = mutableListOf<String>()
     private val unitToCards = mutableMapOf<String, MutableList<String>>()
-    private var detector: OnnxUnitDetector? = null
-    private var spellDetector: OnnxSpellDetector? = null
-    private var lastSpellInferenceAt = 0L
+    private var detector: OnnxArenaDetector? = null
     private val spellTracks = mutableListOf<SpellTrack>()
     private val spellCardCooldowns = mutableMapOf<String, Long>()
 
@@ -74,6 +71,7 @@ class OverlayCaptureService : Service() {
         var confidence: Float, var hits: Int,
         var lastSeen: Long,
         var showMarker: Boolean,
+        var left: Float, var top: Float, var right: Float, var bottom: Float,
         val nameScores: MutableMap<String, Float> = mutableMapOf()
     )
     private data class EnemyTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long, var hits: Int = 1, var maxConfidence: Float = 0f, var charged: Boolean = false)
@@ -134,8 +132,7 @@ class OverlayCaptureService : Service() {
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
         try {
-            detector = OnnxUnitDetector(assets)
-            spellDetector = try { OnnxSpellDetector(assets) } catch (_: Exception) { null }
+            detector = OnnxArenaDetector(assets)
             loadOpponentCardDatabase()
             analysisThread = HandlerThread("ClashAI-UnitAnalysis").apply { start() }
             analysisHandler = Handler(analysisThread!!.looper)
@@ -164,17 +161,21 @@ class OverlayCaptureService : Service() {
                 }
                 lastInferenceAt = now
                 try {
-                    val raw = detector?.detect(makeModelInput(image)).orEmpty()
+                    val arena = detector?.detect(image).orEmpty()
+                    val raw = arena.filter { it.category == "troop" }.map { d ->
+                        UnitDetectionResult(
+                            name = d.name,
+                            side = if (d.arenaY <= 0.5f) "enemy" else "ally",
+                            confidence = d.confidence,
+                            x = d.arenaX * 18f - 0.5f,
+                            y = 31.5f - d.arenaY * 32f,
+                            showMarker = true,
+                            left = d.left, top = d.top, right = d.right, bottom = d.bottom
+                        )
+                    }
                     val detections = confirmDetections(raw, now)
                     updateElixirEstimate(detections, now)
-                    if (spellDetector != null && now - lastSpellInferenceAt >= SPELL_INFERENCE_INTERVAL_MS) {
-                        lastSpellInferenceAt = now
-                        try {
-                            updateSpellHistory(spellDetector?.detect(image).orEmpty(), now)
-                        } catch (_: Exception) {
-                            // A spell-model failure must never interrupt troop tracking.
-                        }
-                    }
+                    updateSpellHistory(arena.filter { it.category == "spell" }, now)
                     showDetections(detections, image.width, image.height)
                 } catch (e: Exception) {
                     showAnalysisError(e.message ?: "تعذر تحليل الصورة")
@@ -233,7 +234,7 @@ class OverlayCaptureService : Service() {
                     val distance = hypot((predictedX - d.x).toDouble(), (predictedY - d.y).toDouble())
                     val movementAllowance = (1.25f + hypot(t.vx.toDouble(), t.vy.toDouble()).toFloat() * age)
                         .coerceIn(1.25f, 3.0f)
-                    index !in used && t.side == d.side &&
+                    index !in used &&
                         now - t.lastSeen <= 1000L && distance < movementAllowance &&
                         (t.name == d.name || distance < 1.10f)
                 }
@@ -247,7 +248,12 @@ class OverlayCaptureService : Service() {
                 }
 
             if (matchIndex == null) {
-                val track = UnitTrack(d.name, d.side, d.x, d.y, 0f, 0f, d.confidence, 1, now, d.showMarker)
+                val track = UnitTrack(
+                    name = d.name, side = d.side, x = d.x, y = d.y,
+                    vx = 0f, vy = 0f, confidence = d.confidence, hits = 1,
+                    lastSeen = now, showMarker = d.showMarker,
+                    left = d.left, top = d.top, right = d.right, bottom = d.bottom
+                )
                 track.nameScores[d.name] = d.confidence
                 unitTracks.add(track)
                 used.add(unitTracks.lastIndex)
@@ -266,6 +272,10 @@ class OverlayCaptureService : Service() {
                     .coerceAtLeast(t.confidence * 0.985f)
                     .coerceAtMost(0.99f)
                 t.showMarker = d.showMarker
+                t.left = t.left * 0.35f + d.left * 0.65f
+                t.top = t.top * 0.35f + d.top * 0.65f
+                t.right = t.right * 0.35f + d.right * 0.65f
+                t.bottom = t.bottom * 0.35f + d.bottom * 0.65f
                 t.nameScores.keys.toList().forEach { key ->
                     t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.985f
                 }
@@ -289,7 +299,8 @@ class OverlayCaptureService : Service() {
                 confidence = t.confidence,
                 x = (t.x + t.vx * 0.12f).coerceIn(0f, 17.5f),
                 y = (t.y + t.vy * 0.12f).coerceIn(0f, 31.5f),
-                showMarker = t.showMarker
+                showMarker = t.showMarker,
+                left = t.left, top = t.top, right = t.right, bottom = t.bottom
             )
         }
     }
@@ -349,7 +360,8 @@ class OverlayCaptureService : Service() {
     }
 
     private fun recordEnemyCard(unitName: String) {
-        val matches = unitToCards[unitName].orEmpty()
+        val baseName = unitName.removeSuffix("_evolution")
+        val matches = unitToCards[unitName].orEmpty().ifEmpty { unitToCards[baseName].orEmpty() }
         val cardName = when {
             unitName in matches -> unitName
             matches.size == 1 -> matches.first()
@@ -379,7 +391,7 @@ class OverlayCaptureService : Service() {
         "goblin_barrel", "royal_delivery", "the_log"
     )
 
-    private fun updateSpellHistory(detections: List<SpellDetection>, now: Long) {
+    private fun updateSpellHistory(detections: List<ArenaDetection>, now: Long) {
         spellTracks.removeAll { now - it.lastSeen > 1800L }
         val used = mutableSetOf<Int>()
 
@@ -587,7 +599,6 @@ class OverlayCaptureService : Service() {
         imageReader?.close()
         projection?.stop()
         detector?.close()
-        spellDetector?.close()
         super.onDestroy()
     }
 }
