@@ -216,9 +216,11 @@ class OverlayCaptureService : Service() {
                     val predictedX = t.x + t.vx * age
                     val predictedY = t.y + t.vy * age
                     val distance = hypot((predictedX - d.x).toDouble(), (predictedY - d.y).toDouble())
+                    val movementAllowance = (1.25f + hypot(t.vx.toDouble(), t.vy.toDouble()).toFloat() * age)
+                        .coerceIn(1.25f, 3.0f)
                     index !in used && t.side == d.side &&
-                        now - t.lastSeen <= 1000L && distance < 2.0 &&
-                        (t.name == d.name || distance < 1.15)
+                        now - t.lastSeen <= 1000L && distance < movementAllowance &&
+                        (t.name == d.name || distance < 1.10f)
                 }
                 .minByOrNull { index ->
                     val t = unitTracks[index]
@@ -243,7 +245,10 @@ class OverlayCaptureService : Service() {
                 t.vy = t.vy * 0.45f + measuredVy * 0.55f
                 t.x = t.x * 0.35f + d.x * 0.65f
                 t.y = t.y * 0.35f + d.y * 0.65f
-                t.confidence = d.confidence
+                // Smooth track confidence so movement and one weak frame do not erase accumulated evidence.
+                t.confidence = (t.confidence * 0.75f + d.confidence * 0.25f)
+                    .coerceAtLeast(t.confidence * 0.92f)
+                    .coerceAtMost(0.99f)
                 t.showMarker = d.showMarker
                 t.nameScores.keys.toList().forEach { key ->
                     t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.96f
@@ -251,7 +256,7 @@ class OverlayCaptureService : Service() {
                 t.nameScores[d.name] = (t.nameScores[d.name] ?: 0f) + d.confidence
                 val bestName = t.nameScores.maxByOrNull { it.value }
                 val currentScore = t.nameScores[t.name] ?: 0f
-                if (bestName != null && (t.hits <= 2 || bestName.value >= currentScore * 1.35f)) {
+                if (bestName != null && (t.hits <= 2 || bestName.value >= currentScore * 1.55f)) {
                     t.name = bestName.key
                 }
                 t.hits++
