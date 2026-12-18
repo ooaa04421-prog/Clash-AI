@@ -7,6 +7,7 @@ on:
       - clash-bot-engine
     paths:
       - ".github/workflows/prepare-katacr.yml"
+      - "app/src/main/java/com/clashai/app/OverlayCaptureService.kt"
 
 permissions:
   contents: read
