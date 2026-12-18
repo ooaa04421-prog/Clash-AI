@@ -617,10 +617,10 @@ private class UnitMarkersView(context: Context) : View(context) {
     companion object {
         private const val BASE_WIDTH = 368f
         private const val BASE_HEIGHT = 652f
-        private const val LEFT = 0f
+        private const val LEFT = 8f
         private const val TOP = 33f
-        private const val CROP_W = 368f
-        private const val CROP_H = 489f
+        private const val CROP_W = 352f
+        private const val CROP_H = 480f
         private const val COLS = 18f
         private const val ROWS = 32f
     }
