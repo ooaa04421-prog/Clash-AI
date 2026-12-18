@@ -19,7 +19,8 @@ internal data class ArenaDetection(
     val left: Float,
     val top: Float,
     val right: Float,
-    val bottom: Float
+    val bottom: Float,
+    val side: String = "unknown"
 )
 
 /**
@@ -197,7 +198,8 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
                     left = left,
                     top = top,
                     right = right,
-                    bottom = bottom
+                    bottom = bottom,
+                    side = if (arenaY <= 0.5f) "enemy" else "ally"
                 )
             )
         }
