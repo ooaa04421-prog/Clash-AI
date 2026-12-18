@@ -257,11 +257,13 @@ class OverlayCaptureService : Service() {
                     val yoloName = canonicalUnitName(yolo.name.removeSuffix("_evolution"))
                     if (yoloName != unitName) return@filter false
 
-                    // Compare footpoints, not box centers: the tile model predicts
-                    // where a troop touches the arena while YOLO returns a full box.
+                    // Compare footpoints, not box centers. The tile model's fixed 352x480
+                    // crop starts higher than the YOLO arena crop, so allow the
+                    // corresponding vertical-grid offset while still requiring
+                    // the same class and side.
                     val boxFootX = ((yolo.left + yolo.right) * 0.5f) * 18f - 0.5f
                     val boxFootY = 31.5f - yolo.bottom * 32f
-                    hypot((boxFootX - unitGridX).toDouble(), (boxFootY - unitGridY).toDouble()) <= 2.0
+                    hypot((boxFootX - unitGridX).toDouble(), (boxFootY - unitGridY).toDouble()) <= 3.75
                 }
                 .minByOrNull { index ->
                     val yolo = yoloCandidates[index]
