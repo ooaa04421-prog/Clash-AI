@@ -129,3 +129,92 @@ jobs:
             KATACR-LICENSE
           if-no-files-found: error
           retention-days: 7
+
+  build-apk:
+    name: Build APK with KataCR dual detector
+    needs: export
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout Clash AI engine branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Download converted KataCR models
+        uses: actions/download-artifact@v4
+        with:
+          name: KataCR-ONNX-Conversion-Test
+          path: katacr_download
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Extract Android source
+        run: |
+          mkdir -p project
+          unzip Clash-AI-v0.1-source.zip -d project
+          PROJECT_DIR=$(find project \\( -name settings.gradle -o -name settings.gradle.kts \\) -print -quit | xargs dirname)
+          test -n "$PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Download legacy fallback model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p app/src/main/assets
+          gh release download v0.2-model --repo "$GITHUB_REPOSITORY" --pattern clash_v10_best.onnx --dir app/src/main/assets
+          mv app/src/main/assets/clash_v10_best.onnx app/src/main/assets/spell_detector.onnx
+          test "$(stat -c%s app/src/main/assets/spell_detector.onnx)" -gt 40000000
+
+      - name: Install KataCR models and labels
+        run: |
+          mkdir -p app/src/main/assets
+          cp katacr_download/katacr_onnx/detector1.onnx app/src/main/assets/
+          cp katacr_download/katacr_onnx/detector2.onnx app/src/main/assets/
+          cp katacr_download/katacr_onnx/detector1_labels.json app/src/main/assets/
+          cp katacr_download/katacr_onnx/detector2_labels.json app/src/main/assets/
+          cp katacr_download/KATACR-LICENSE app/src/main/assets/KATACR-LICENSE
+          test "$(stat -c%s app/src/main/assets/detector1.onnx)" -gt 150000000
+          test "$(stat -c%s app/src/main/assets/detector2.onnx)" -gt 150000000
+
+      - name: Apply Android engine source and assets
+        run: |
+          mkdir -p "$PROJECT_DIR/app/src/main"
+          cp -R app/src/main/. "$PROJECT_DIR/app/src/main/"
+          cp app/build.gradle "$PROJECT_DIR/app/build.gradle"
+          rm -f "$PROJECT_DIR/app/src/main/assets/units_tiles.onnx"
+          echo "APK detector assets:"
+          ls -lh "$PROJECT_DIR/app/src/main/assets/"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK
+        run: gradle -p "$PROJECT_DIR" assembleDebug
+
+      - name: Verify APK includes both KataCR models
+        run: |
+          APK=$(find project -path '*/build/outputs/apk/debug/*.apk' -print -quit)
+          test -n "$APK"
+          unzip -l "$APK" | grep -E 'assets/detector1.onnx|assets/detector2.onnx|assets/detector1_labels.json|assets/detector2_labels.json|assets/KATACR-LICENSE'
+          unzip -l "$APK" | grep -q 'assets/spell_detector.onnx'
+          unzip -l "$APK" | grep -q 'libonnxruntime'
+          echo "Final APK:"
+          ls -lh "$APK"
+
+      - name: Upload KataCR test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Clash-AI-KataCR-APK
+          path: project/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
