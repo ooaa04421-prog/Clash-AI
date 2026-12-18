@@ -1,101 +1,68 @@
-name: Build Clash AI APK
+name: Build Clash AI Android APK
 
 on:
-  workflow_dispatch:
   push:
     branches:
-      - main
-  workflow_run:
-    workflows:
-      - Prepare KataCR dual detector for Android
-    types:
-      - completed
-    branches:
-      - clash-bot-engine
+      - clash-ai-rebuild
+  workflow_dispatch:
 
 permissions:
-  actions: read
   contents: read
 
 jobs:
   build:
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout repository
+      - name: Check out rebuild branch
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract Android source
-        run: |
-          mkdir project
-          unzip Clash-AI-v0.1-source.zip -d project
-          PROJECT_DIR=$(find project -name settings.gradle -o -name settings.gradle.kts | head -1 | xargs dirname)
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
-
-      - name: Download spell detector model
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p app/src/main/assets
-          gh release download v0.2-model --repo "$GITHUB_REPOSITORY" --pattern clash_v10_best.onnx --dir app/src/main/assets
-          mv app/src/main/assets/clash_v10_best.onnx app/src/main/assets/spell_detector.onnx
-          test "$(stat -c%s app/src/main/assets/spell_detector.onnx)" -gt 40000000
-
-      - name: Download verified KataCR dual detector artifact
-        if: github.event_name == 'workflow_run'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PREP_RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          gh run download "$PREP_RUN_ID" --repo "$GITHUB_REPOSITORY" --name KataCR-ONNX-Conversion-Test --dir katacr_download
-          mkdir -p app/src/main/assets
-          cp katacr_download/katacr_onnx/detector1.onnx app/src/main/assets/
-          cp katacr_download/katacr_onnx/detector2.onnx app/src/main/assets/
-          cp katacr_download/katacr_onnx/detector1_labels.json app/src/main/assets/
-          cp katacr_download/katacr_onnx/detector2_labels.json app/src/main/assets/
-          cp katacr_download/KATACR-LICENSE ./KATACR-LICENSE
-          cp katacr_download/KATACR-LICENSE app/src/main/assets/KATACR-LICENSE
-          test "$(stat -c%s app/src/main/assets/detector1.onnx)" -gt 150000000
-          test "$(stat -c%s app/src/main/assets/detector2.onnx)" -gt 150000000
-
-      - name: Apply Clash AI engine source
-        run: |
-          mkdir -p "$PROJECT_DIR/app/src/main"
-          cp -R app/src/main/. "$PROJECT_DIR/app/src/main/"
-          cp app/build.gradle "$PROJECT_DIR/app/build.gradle"
-          # The KataCR path no longer loads the optional tile model; omit it from the APK.
-          rm -f "$PROJECT_DIR/app/src/main/assets/units_tiles.onnx"
-          echo "Applied detector assets:"
-          ls -lh "$PROJECT_DIR/app/src/main/assets/"
-
-      - name: Setup Gradle
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
-        run: gradle -p "$PROJECT_DIR" assembleDebug
-
-      - name: Verify APK contains ONNX model
+      - name: Download and verify the pinned 187-class model
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          APK=$(find project -path '*/build/outputs/apk/debug/*.apk' | head -1)
-          test -n "$APK"
-          unzip -l "$APK" | grep -E 'assets/spell_detector.onnx|libonnxruntime'
-          if [[ -f app/src/main/assets/detector1.onnx ]]; then
-            unzip -l "$APK" | grep -E 'assets/detector1.onnx|assets/detector2.onnx|assets/detector1_labels.json|assets/detector2_labels.json|assets/KATACR-LICENSE'
-          fi
+          mkdir -p app/src/main/assets
+          gh release download v0.2-model \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern clash_v10_best.onnx \
+            --dir app/src/main/assets
+          cp MODEL-NOTICE.txt app/src/main/assets/
+          echo "10208917346491b64094d5c12a846e9dbe6882c34ce51f96e595bc1fec550072  app/src/main/assets/clash_v10_best.onnx" \
+            | sha256sum --check
+          test "$(wc -l < app/src/main/assets/card_labels.txt)" -eq 187
+          echo "98d191c598fa0b11b17a48913b3204da0536647895ff315f42dccc2d6c42726d  app/src/main/assets/card_labels.txt" \
+            | sha256sum --check
+
+      - name: Run unit tests, lint, and build debug APK
+        run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+      - name: Verify APK model and runtime assets
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          unzip -l "$APK" | grep -q 'assets/clash_v10_best.onnx'
+          unzip -l "$APK" | grep -q 'assets/card_labels.txt'
+          unzip -l "$APK" | grep -q 'assets/game_data.json'
+          unzip -l "$APK" | grep -q 'assets/MODEL-NOTICE.txt'
+          unzip -l "$APK" | grep -q 'libonnxruntime'
           ls -lh "$APK"
 
-      - name: Upload APK
+      - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: Clash-AI-APK
-          path: project/**/build/outputs/apk/debug/*.apk
+          name: Clash-AI-debug-${{ github.run_number }}
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 14

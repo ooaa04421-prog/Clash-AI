@@ -1,0 +1,11 @@
+The runtime detector model is downloaded by the Android build workflow and is not
+stored in the source tree.
+
+Asset: clash_v10_best.onnx
+Source: Clash AI GitHub release v0.2-model
+SHA-256: 10208917346491b64094d5c12a846e9dbe6882c34ce51f96e595bc1fec550072
+Size: 45,105,647 bytes
+Model metadata declares AGPL-3.0. Review the model release and license terms
+before redistributing an APK or a modified model:
+https://github.com/ooaa04421-prog/Clash-AI/releases/tag/v0.2-model
+https://www.gnu.org/licenses/agpl-3.0.txt

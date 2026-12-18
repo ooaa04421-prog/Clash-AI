@@ -2,9 +2,12 @@ package com.clashai.app
 
 import android.content.res.AssetManager
 import android.media.Image
+import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import ai.onnxruntime.TensorInfo
+import java.io.File
 import java.nio.FloatBuffer
 import kotlin.math.max
 import kotlin.math.min
@@ -27,35 +30,18 @@ internal data class ArenaDetection(
  * One local YOLO detector for the full arena. It returns real object boxes,
  * then the service separates troop and spell detections for their own tracking.
  */
-internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
+internal class OnnxArenaDetector(
+    private val assets: AssetManager,
+    private val modelCacheDirectory: File,
+    private val cardDatabase: CardDatabase
+) : AutoCloseable {
     companion object {
         private const val INPUT_SIZE = 800
         private const val CANDIDATE_COUNT = 13125
-
-        // The source model's published phone-frame evaluation uses 0.25.
-        // 0.43 discarded too many small/partly-obscured troops before tracking
-        // had a chance to confirm them across consecutive frames.
+        private const val EXPECTED_MODEL_SIZE = 45_105_647L
         private const val CONFIDENCE_THRESHOLD = 0.25f
         private const val NMS_IOU_THRESHOLD = 0.55f
         private const val MAX_DETECTIONS = 40
-
-        private val SPELL_NAMES = setOf(
-            "arrows", "barbarian-barrel", "clone", "earthquake", "fireball",
-            "freeze", "giant-snowball", "goblin-barrel", "goblin-curse",
-            "graveyard", "lightning", "poison", "rage", "rocket",
-            "royal-delivery", "the-log", "tornado", "zap", "vines", "void"
-        )
-
-        private val NON_TROOP_NAMES = setOf(
-            "barbarian-hut", "bomb-tower", "cannon", "cannon-evolution",
-            "elixir-collector", "furnace", "furnace-evolution", "goblin-cage",
-            "goblin-cage-evolution", "goblin-drill", "goblin-drill-evolution",
-            "goblin-hut", "inferno-tower", "mortar", "mortar-evolution",
-            "tesla", "tesla-evolution", "tombstone", "x-bow", "party-hut",
-            "rocket-silo", "king-tower", "queen-tower", "cannoneer-tower",
-            "dagger-duchess-tower", "clock", "elixir", "dirt", "axe", "bomb",
-            "goblin-ball", "skeleton-king-skill"
-        )
     }
 
     private data class Geometry(
@@ -70,20 +56,76 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
     private val labels = assets.open("card_labels.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
         lines.map { it.trim() }.filter { it.isNotEmpty() }.toList()
     }
+    private val inputData = FloatArray(3 * INPUT_SIZE * INPUT_SIZE)
     private val session: OrtSession
+    private val inputName: String
+    private val outputName: String
 
     init {
         require(labels.size == 187) { "Arena model labels mismatch: expected 187, found ${labels.size}." }
-        val modelBytes = assets.open("spell_detector.onnx").use { it.readBytes() }
-        val options = OrtSession.SessionOptions()
-        options.setIntraOpNumThreads(2)
-        options.setInterOpNumThreads(1)
-        options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        session = environment.createSession(modelBytes, options)
-        options.close()
-        require(session.inputNames.isNotEmpty() && session.outputNames.isNotEmpty()) {
-            "Arena ONNX model has missing input/output tensors."
+        require(labels.toSet().size == labels.size) { "Arena model labels contain duplicate names." }
+        require(labels.any { cardDatabase.classifyModelLabel(it) == "troop" }) {
+            "The supplied card catalog does not map any model labels to troops."
         }
+        val modelFile = materializeModel()
+        val options = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(2)
+            setInterOpNumThreads(1)
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        }
+        val createdSession = try {
+            environment.createSession(modelFile.absolutePath, options)
+        } finally {
+            options.close()
+        }
+        try {
+            require(createdSession.inputNames.size == 1 && createdSession.outputNames.size == 1) {
+                "187-class ONNX model must expose one input and one output."
+            }
+            val input = createdSession.inputInfo[createdSession.inputNames.first()]?.info as? TensorInfo
+                ?: error("187-class ONNX model input is not a tensor.")
+            val output = createdSession.outputInfo[createdSession.outputNames.first()]?.info as? TensorInfo
+                ?: error("187-class ONNX model output is not a tensor.")
+            require(input.type == OnnxJavaType.FLOAT &&
+                input.shape.contentEquals(longArrayOf(1, 3, INPUT_SIZE.toLong(), INPUT_SIZE.toLong()))
+            ) {
+                "187-class model input mismatch: ${input.type} ${input.shape.contentToString()}."
+            }
+            require(output.type == OnnxJavaType.FLOAT &&
+                output.shape.contentEquals(longArrayOf(1, 191, CANDIDATE_COUNT.toLong()))
+            ) {
+                "187-class model output mismatch: ${output.type} ${output.shape.contentToString()}."
+            }
+        } catch (exception: Exception) {
+            createdSession.close()
+            throw exception
+        }
+        session = createdSession
+        inputName = session.inputNames.first()
+        outputName = session.outputNames.first()
+    }
+
+    private fun materializeModel(): File {
+        if (!modelCacheDirectory.exists() && !modelCacheDirectory.mkdirs()) {
+            error("Could not create the local model directory.")
+        }
+        val target = File(modelCacheDirectory, "clash_v10_best.onnx")
+        if (target.isFile && target.length() == EXPECTED_MODEL_SIZE) return target
+        if (target.exists() && !target.delete()) {
+            error("Could not replace the incomplete local 187-class model.")
+        }
+        val temporary = File(modelCacheDirectory, "clash_v10_best.onnx.part")
+        if (temporary.exists() && !temporary.delete()) {
+            error("Could not remove the incomplete model copy.")
+        }
+        assets.open("clash_v10_best.onnx").use { input ->
+            temporary.outputStream().buffered().use { output -> input.copyTo(output) }
+        }
+        require(temporary.length() == EXPECTED_MODEL_SIZE) {
+            "187-class model asset has the wrong size: ${temporary.length()} bytes."
+        }
+        require(temporary.renameTo(target)) { "Could not finalize the local ONNX model copy." }
+        return target
     }
 
     @Synchronized
@@ -95,10 +137,12 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
             longArrayOf(1, 3, INPUT_SIZE.toLong(), INPUT_SIZE.toLong())
         )
         try {
-            session.run(mapOf(session.inputNames.first() to inputTensor)).use { outputs ->
-                val tensor = outputs[0] as? OnnxTensor ?: return emptyList()
+            session.run(mapOf(inputName to inputTensor)).use { outputs ->
+                val tensor = outputs.get(outputName).orElseThrow {
+                    IllegalStateException("187-class ONNX output tensor is missing.")
+                } as? OnnxTensor ?: error("187-class ONNX output is not a tensor.")
                 val output = tensor.floatBuffer
-                val expected = (4 + labels.size) * CANDIDATE_COUNT
+                val expected = 191 * CANDIDATE_COUNT
                 require(output.capacity() == expected) {
                     "Arena model output mismatch: expected $expected values, got ${output.capacity()}."
                 }
@@ -131,7 +175,7 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
 
         val planeBytes = buffer.limit()
         val channelSize = INPUT_SIZE * INPUT_SIZE
-        val data = FloatArray(3 * channelSize)
+        val data = inputData
         data.fill(114f / 255f)
 
         for (y in 0 until resizedHeight) {
@@ -165,11 +209,7 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
             if (bestClass < 0 || bestConfidence < CONFIDENCE_THRESHOLD) continue
 
             val rawName = labels[bestClass]
-            val category = when {
-                rawName in SPELL_NAMES -> "spell"
-                rawName in NON_TROOP_NAMES -> "other"
-                else -> "troop"
-            }
+            val category = cardDatabase.classifyModelLabel(rawName)
 
             val cx = output.get(index)
             val cy = output.get(CANDIDATE_COUNT + index)
@@ -198,8 +238,7 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
                     left = left,
                     top = top,
                     right = right,
-                    bottom = bottom,
-                    side = if (arenaY <= 0.5f) "enemy" else "ally"
+                    bottom = bottom
                 )
             )
         }
