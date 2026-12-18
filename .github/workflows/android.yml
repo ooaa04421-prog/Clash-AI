@@ -5,6 +5,12 @@ on:
   push:
     branches:
       - main
+  workflow_run:
+    workflows:
+      - Prepare KataCR dual detector for Android
+    types:
+      - completed
+    branches:
       - clash-bot-engine
 
 permissions:
@@ -12,6 +18,7 @@ permissions:
 
 jobs:
   build:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     steps:
@@ -40,13 +47,31 @@ jobs:
           mv app/src/main/assets/clash_v10_best.onnx app/src/main/assets/spell_detector.onnx
           test "$(stat -c%s app/src/main/assets/spell_detector.onnx)" -gt 40000000
 
+      - name: Download verified KataCR dual detector artifact
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREP_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          gh run download "$PREP_RUN_ID" --repo "$GITHUB_REPOSITORY" --name KataCR-ONNX-Conversion-Test --dir katacr_download
+          mkdir -p app/src/main/assets
+          cp katacr_download/katacr_onnx/detector1.onnx app/src/main/assets/
+          cp katacr_download/katacr_onnx/detector2.onnx app/src/main/assets/
+          cp katacr_download/katacr_onnx/detector1_labels.json app/src/main/assets/
+          cp katacr_download/katacr_onnx/detector2_labels.json app/src/main/assets/
+          cp katacr_download/KATACR-LICENSE ./KATACR-LICENSE
+          test "$(stat -c%s app/src/main/assets/detector1.onnx)" -gt 150000000
+          test "$(stat -c%s app/src/main/assets/detector2.onnx)" -gt 150000000
+
       - name: Apply Clash AI engine source
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main"
           cp -R app/src/main/. "$PROJECT_DIR/app/src/main/"
           cp app/build.gradle "$PROJECT_DIR/app/build.gradle"
-          echo "Applied repository app source and ONNX model:"
-          ls -lh "$PROJECT_DIR/app/src/main/assets/units_tiles.onnx"
+          # The KataCR path no longer loads the optional tile model; omit it from the APK.
+          rm -f "$PROJECT_DIR/app/src/main/assets/units_tiles.onnx"
+          echo "Applied detector assets:"
+          ls -lh "$PROJECT_DIR/app/src/main/assets/"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -60,7 +85,8 @@ jobs:
         run: |
           APK=$(find project -path '*/build/outputs/apk/debug/*.apk' | head -1)
           test -n "$APK"
-          unzip -l "$APK" | grep -E 'assets/units_tiles.onnx|assets/spell_detector.onnx|libonnxruntime'
+          unzip -l "$APK" | grep -E 'assets/spell_detector.onnx|assets/detector1.onnx|assets/detector2.onnx|assets/detector1_labels.json|assets/detector2_labels.json|libonnxruntime'
+          unzip -l "$APK" | grep -q 'assets/KATACR-LICENSE'
           ls -lh "$APK"
 
       - name: Upload APK
