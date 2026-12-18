@@ -30,8 +30,8 @@ class OnnxUnitDetector(
         private const val MODEL_ROWS = 64
         private const val MODEL_COLS = 36
         private const val CHANNELS = 220
-        private const val THRESHOLD = 0.32f
-        private const val MERGE_RADIUS = 0.35f
+        private const val THRESHOLD = 0.40f
+        private const val MERGE_RADIUS = 0.60f
 
         private val UNITS = listOf(
         "archer",
@@ -239,7 +239,7 @@ class OnnxUnitDetector(
         for (candidate in candidates) {
             val side = candidate.channel % 2
             val tooClose = kept.any {
-                it.channel % 2 == side &&
+                it.channel == candidate.channel &&
                 hypot(
                     (it.footRow - candidate.footRow).toDouble(),
                     (it.footCol - candidate.footCol).toDouble()
