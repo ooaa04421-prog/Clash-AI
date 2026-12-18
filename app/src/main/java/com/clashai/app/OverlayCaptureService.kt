@@ -62,6 +62,7 @@ class OverlayCaptureService : Service() {
     private val unitToCards = mutableMapOf<String, MutableList<String>>()
     private val cardDisplayNames = mutableMapOf<String, String>()
     private var detector: OnnxArenaDetector? = null
+    private var kataDetector: OnnxKataCRDetector? = null
     private var unitDetector: OnnxUnitDetector? = null
     private val spellTracks = mutableListOf<SpellTrack>()
     private val spellCardCooldowns = mutableMapOf<String, Long>()
@@ -134,8 +135,13 @@ class OverlayCaptureService : Service() {
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
         try {
-            detector = OnnxArenaDetector(assets)
-            unitDetector = OnnxUnitDetector(assets)
+            // Prefer KataCR dual detection. Keep the previous detector as a runtime
+            // fallback if either KataCR model or its label assets cannot initialize.
+            kataDetector = try { OnnxKataCRDetector(assets) } catch (_: Exception) { null }
+            if (kataDetector == null) {
+                detector = OnnxArenaDetector(assets)
+                unitDetector = OnnxUnitDetector(assets)
+            }
             loadOpponentCardDatabase()
             analysisThread = HandlerThread("ClashAI-UnitAnalysis").apply { start() }
             analysisHandler = Handler(analysisThread!!.looper)
@@ -164,10 +170,14 @@ class OverlayCaptureService : Service() {
                 }
                 lastInferenceAt = now
                 try {
-                    val arena = detector?.detect(image).orEmpty()
-                    // A troop is shown only when the independent tile/footpoint model
-                    // and the arena YOLO detector agree on class, side and position.
-                    val raw = buildVerifiedTroopDetections(arena, image)
+                    val arena = kataDetector?.detect(image) ?: detector?.detect(image).orEmpty()
+                    // KataCR predicts both class and friendly/enemy belong directly.
+                    // The older detector keeps its existing tile-assisted fallback path.
+                    val raw = if (kataDetector != null) {
+                        buildKataCRTroopDetections(arena)
+                    } else {
+                        buildVerifiedTroopDetections(arena, image)
+                    }
                     val detections = confirmDetections(raw, now)
                     updateElixirEstimate(detections, now)
                     updateSpellHistory(arena.filter { it.category == "spell" }, now)
@@ -223,6 +233,26 @@ class OverlayCaptureService : Service() {
             "elixir_golem_medium" -> "elixir_golem_mid"
             else -> name
         }
+    }
+
+    private fun buildKataCRTroopDetections(arena: List<ArenaDetection>): List<UnitDetectionResult> {
+        return arena.asSequence()
+            .filter { it.category == "troop" && it.side != "unknown" }
+            .map { d ->
+                UnitDetectionResult(
+                    name = canonicalUnitName(d.name),
+                    side = d.side,
+                    confidence = d.confidence,
+                    x = (d.arenaX * 18f - 0.5f).coerceIn(0f, 17.5f),
+                    y = (31.5f - d.arenaY * 32f).coerceIn(0f, 31.5f),
+                    showMarker = true,
+                    left = d.left,
+                    top = d.top,
+                    right = d.right,
+                    bottom = d.bottom
+                )
+            }
+            .toList()
     }
 
     private fun buildVerifiedTroopDetections(
@@ -493,7 +523,7 @@ class OverlayCaptureService : Service() {
         val used = mutableSetOf<Int>()
 
         for (d in detections) {
-            if (d.name !in directionalEnemySpells) continue
+            if (d.name !in directionalEnemySpells || d.side != "enemy") continue
 
             val matchIndex = spellTracks.indices
                 .filter { index ->
@@ -695,6 +725,7 @@ class OverlayCaptureService : Service() {
         virtualDisplay?.release()
         imageReader?.close()
         projection?.stop()
+        kataDetector?.close()
         detector?.close()
         unitDetector?.close()
         super.onDestroy()
