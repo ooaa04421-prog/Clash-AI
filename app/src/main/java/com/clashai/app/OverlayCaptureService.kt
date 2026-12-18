@@ -367,10 +367,13 @@ class OverlayCaptureService : Service() {
                 val value = playedEnemyCards.getOrNull(index)
                 slot.text = value?.replace('_', ' ') ?: "—"
                 slot.alpha = if (value == null) 0.42f else 1f
-                slot.contentDescription = value ?: "خانة    // Only attribute a spell to the opponent when its visible projectile is tracked
-    // from the opponent deployment zone and then moves toward the player's side.
-    // Stationary/instant effects are deliberately not attributed: screen position alone
-    // cannot reliably identify who cast them.
+                slot.contentDescription = value ?: "خانة فارغة"
+            }
+        }
+    }
+
+    // Only attribute visible projectile spells when they are tracked from the opponent
+    // backfield and move down toward the player's side. Stationary effects are not attributed.
     private val directionalEnemySpells = setOf(
         "arrows", "barbarian_barrel", "fireball", "giant_snowball",
         "goblin_barrel", "royal_delivery", "the_log"
@@ -396,7 +399,6 @@ class OverlayCaptureService : Service() {
                 }
 
             val track = if (matchIndex == null) {
-                // The first observed point must be clearly inside the opponent's backfield.
                 if (d.arenaY > 0.38f) continue
                 SpellTrack(
                     name = d.name,
@@ -422,7 +424,6 @@ class OverlayCaptureService : Service() {
                 }
             }
 
-            // Downward travel is required; a single frame or a stationary effect is insufficient.
             val travelledTowardPlayer = track.lowestY - track.startY
             val confirmed = track.hits >= 2 &&
                 track.maxConfidence >= 0.64f &&
