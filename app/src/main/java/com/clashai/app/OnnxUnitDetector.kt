@@ -14,7 +14,8 @@ data class UnitDetectionResult(
     val side: String,
     val confidence: Float,
     val x: Float,
-    val y: Float
+    val y: Float,
+    val showMarker: Boolean = true
 )
 
 class OnnxUnitDetector(
@@ -145,12 +146,14 @@ class OnnxUnitDetector(
         "bomb"
         )
 
-        // Buildings, spells and traps are not shown as battlefield troop markers.
-        private val NON_TROOP_UNITS = setOf(
-            "barbarian_hut", "bomb", "bomb_tower", "cannon", "elixir_collector",
-            "furnace", "giant_snowball", "goblin_cage", "goblin_drill", "goblin_hut",
-            "inferno_tower", "mortar", "tesla", "tombstone", "x_bow"
+        // Buildings are retained for opponent-card history but never drawn as troops.
+        private val BUILDING_UNITS = setOf(
+            "barbarian_hut", "bomb_tower", "cannon", "elixir_collector", "furnace",
+            "goblin_cage", "goblin_drill", "goblin_hut", "inferno_tower",
+            "mortar", "tesla", "tombstone", "x_bow"
         )
+        // Visual effects and dropped objects are not independent cards.
+        private val NON_TROOP_UNITS = setOf("bomb", "giant_snowball")
     }
 
     private val environment = OrtEnvironment.getEnvironment()
@@ -247,16 +250,19 @@ class OnnxUnitDetector(
 
         return kept
             .filter { candidate ->
-                UNITS[candidate.channel / 2] !in NON_TROOP_UNITS
+                val name = UNITS[candidate.channel / 2]
+                name !in NON_TROOP_UNITS || name in BUILDING_UNITS
             }
             .map { item ->
                 val unitIndex = item.channel / 2
+                val name = UNITS[unitIndex]
                 UnitDetectionResult(
-                    name = UNITS[unitIndex],
+                    name = name,
                     side = if (item.channel % 2 == 0) "ally" else "enemy",
                     confidence = item.score,
                     x = item.footCol - 0.5f,
-                    y = ROWS - 0.5f - item.footRow
+                    y = ROWS - 0.5f - item.footRow,
+                    showMarker = name !in BUILDING_UNITS
                 )
             }
     }
