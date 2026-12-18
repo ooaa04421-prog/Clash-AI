@@ -77,7 +77,7 @@ class OverlayCaptureService : Service() {
         val nameScores: MutableMap<String, Float> = mutableMapOf()
     )
     private data class EnemyTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long, var hits: Int = 1, var maxConfidence: Float = 0f, var charged: Boolean = false)
-    private data class SpellTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long, var hits: Int = 1, var maxConfidence: Float = 0f, var charged: Boolean = false)
+    private data class SpellTrack(var name: String, var x: Float, var y: Float, val startY: Float, var lowestY: Float, var lastSeen: Long, var hits: Int = 1, var maxConfidence: Float = 0f, var charged: Boolean = false)
     private val unitTracks = mutableListOf<UnitTrack>()
     private val enemyTracks = mutableListOf<EnemyTrack>()
     private var estimatedElixir = 5f
@@ -367,24 +367,46 @@ class OverlayCaptureService : Service() {
                 val value = playedEnemyCards.getOrNull(index)
                 slot.text = value?.replace('_', ' ') ?: "—"
                 slot.alpha = if (value == null) 0.42f else 1f
-                slot.contentDescription = value ?: "خانة فارغة"
-            }
-        }
-    }
+                slot.contentDescription = value ?: "خانة    // Only attribute a spell to the opponent when its visible projectile is tracked
+    // from the opponent deployment zone and then moves toward the player's side.
+    // Stationary/instant effects are deliberately not attributed: screen position alone
+    // cannot reliably identify who cast them.
+    private val directionalEnemySpells = setOf(
+        "arrows", "barbarian_barrel", "fireball", "giant_snowball",
+        "goblin_barrel", "royal_delivery", "the_log"
+    )
 
-    // Spell detections are only attributed to the opponent when their visible effect is
-    // in the upper arena half. This is a conservative screen-position heuristic, not proof.
     private fun updateSpellHistory(detections: List<SpellDetection>, now: Long) {
-        spellTracks.removeAll { now - it.lastSeen > 1200L }
+        spellTracks.removeAll { now - it.lastSeen > 1800L }
         val used = mutableSetOf<Int>()
-        for (d in detections.filter { it.arenaY <= 0.48f }) {
-            val matchIndex = spellTracks.indices.firstOrNull { index ->
-                val t = spellTracks[index]
-                val distance = hypot((t.x - d.arenaX).toDouble(), (t.y - d.arenaY).toDouble())
-                index !in used && t.name == d.name && distance < 0.16 && now - t.lastSeen <= 1100L
-            }
+
+        for (d in detections) {
+            if (d.name !in directionalEnemySpells) continue
+
+            val matchIndex = spellTracks.indices
+                .filter { index ->
+                    val t = spellTracks[index]
+                    val distance = hypot((t.x - d.arenaX).toDouble(), (t.y - d.arenaY).toDouble())
+                    index !in used && t.name == d.name &&
+                        distance < 0.22 && now - t.lastSeen <= 1650L
+                }
+                .minByOrNull { index ->
+                    val t = spellTracks[index]
+                    hypot((t.x - d.arenaX).toDouble(), (t.y - d.arenaY).toDouble())
+                }
+
             val track = if (matchIndex == null) {
-                SpellTrack(d.name, d.arenaX, d.arenaY, now, maxConfidence = d.confidence).also {
+                // The first observed point must be clearly inside the opponent's backfield.
+                if (d.arenaY > 0.38f) continue
+                SpellTrack(
+                    name = d.name,
+                    x = d.arenaX,
+                    y = d.arenaY,
+                    startY = d.arenaY,
+                    lowestY = d.arenaY,
+                    lastSeen = now,
+                    maxConfidence = d.confidence
+                ).also {
                     spellTracks.add(it)
                     used.add(spellTracks.lastIndex)
                 }
@@ -393,13 +415,19 @@ class OverlayCaptureService : Service() {
                 spellTracks[matchIndex].also {
                     it.x = d.arenaX
                     it.y = d.arenaY
+                    it.lowestY = maxOf(it.lowestY, d.arenaY)
                     it.lastSeen = now
                     it.hits++
                     it.maxConfidence = maxOf(it.maxConfidence, d.confidence)
                 }
             }
-            val confirmed = track.maxConfidence >= 0.86f ||
-                (track.hits >= 2 && track.maxConfidence >= 0.64f)
+
+            // Downward travel is required; a single frame or a stationary effect is insufficient.
+            val travelledTowardPlayer = track.lowestY - track.startY
+            val confirmed = track.hits >= 2 &&
+                track.maxConfidence >= 0.64f &&
+                travelledTowardPlayer >= 0.055f
+
             if (!track.charged && confirmed) {
                 track.charged = true
                 val last = spellCardCooldowns[d.name] ?: 0L
