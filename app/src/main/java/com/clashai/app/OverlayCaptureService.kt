@@ -278,14 +278,15 @@ class OverlayCaptureService : Service() {
         enemyTracks.removeAll { now - it.lastSeen > 3500L }
         for (d in detections.filter { it.side == "enemy" }) {
             val p = enemyTracks.firstOrNull {
-                it.name == d.name &&
-                    hypot((it.x - d.x).toDouble(), (it.y - d.y).toDouble()) < 2.4
+                val distance = hypot((it.x - d.x).toDouble(), (it.y - d.y).toDouble())
+                distance < 2.4 && (it.name == d.name || distance < 0.85)
             }
             if (p == null) {
                 elixirCosts[d.name]?.let { estimatedElixir = (estimatedElixir - it).coerceAtLeast(0f) }
                 enemyTracks.add(EnemyTrack(d.name, d.x, d.y, now))
                 recordEnemyCard(d.name)
             } else {
+                p.name = d.name
                 p.x = d.x
                 p.y = d.y
                 p.lastSeen = now
@@ -433,6 +434,12 @@ class OverlayCaptureService : Service() {
         }
         root.addView(cardsTitle)
         root.addView(cardsRow)
+        enemyCardSlots.forEachIndexed { index, slot ->
+            val value = playedEnemyCards.getOrNull(index)
+            slot.text = value?.replace('_', ' ') ?: "—"
+            slot.alpha = if (value == null) 0.42f else 1f
+            slot.contentDescription = value ?: "خانة فارغة"
+        }
 
         val panelParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
