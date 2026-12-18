@@ -29,8 +29,8 @@ class OnnxUnitDetector(
         private const val MODEL_ROWS = 64
         private const val MODEL_COLS = 36
         private const val CHANNELS = 220
-        private const val THRESHOLD = 0.40f
-        private const val MERGE_RADIUS = 0.60f
+        private const val THRESHOLD = 0.32f
+        private const val MERGE_RADIUS = 0.35f
 
         private val UNITS = listOf(
         "archer",
