@@ -49,6 +49,7 @@ jobs:
           from pathlib import Path
           import json
           import onnx
+          import yaml
           from katacr.yolov8.train import YOLO_CR
 
           root = Path("..").resolve()
@@ -76,7 +77,14 @@ jobs:
               onnx.checker.check_model(graph)
               inputs = [{"name": x.name, "shape": [d.dim_value or d.dim_param for d in x.type.tensor_type.shape.dim]} for x in graph.graph.input]
               outputs = [{"name": x.name, "shape": [d.dim_value or d.dim_param for d in x.type.tensor_type.shape.dim]} for x in graph.graph.output]
+              labels_file = Path("katacr") / "yolov8" / name / "data.yaml"
+              with labels_file.open() as f:
+                  label_data = yaml.safe_load(f)
+              raw_names = label_data["names"]
+              labels = [raw_names[i] for i in range(len(raw_names))]
+              (output / f"{name}_labels.json").write_text(json.dumps(labels, indent=2))
               report[name] = {
+                  "labels": labels,
                   "weight": str(weight),
                   "onnx_bytes": target.stat().st_size,
                   "inputs": inputs,
@@ -95,6 +103,8 @@ jobs:
           path: |
             katacr_onnx/*.onnx
             katacr_onnx/model_report.json
+            katacr_onnx/detector1_labels.json
+            katacr_onnx/detector2_labels.json
             KATACR-LICENSE
           if-no-files-found: error
           retention-days: 7
