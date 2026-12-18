@@ -1,0 +1,101 @@
+name: Prepare KataCR dual detector for Android
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - clash-bot-engine
+    paths:
+      - ".github/workflows/prepare-katacr.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout app
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - name: Get KataCR source and weights
+        run: |
+          git clone --depth 1 https://github.com/shawnxu0407/Clash_Royale_agent.git katacr_source
+          test -s katacr_source/detector1_v0.7.13.pt
+          test -s katacr_source/detector2_v0.7.13.pt
+          stat -c "%n %s bytes" katacr_source/detector1_v0.7.13.pt katacr_source/detector2_v0.7.13.pt
+          cp katacr_source/LICENSE ./KATACR-LICENSE
+
+      - name: Install CPU export dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy==1.26.4
+          python -m pip install torch==2.2.2 torchvision==0.17.2 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install ultralytics==8.1.24 onnx==1.16.1 onnxslim==0.1.31
+
+      - name: Export both custom YOLOv8 models to ONNX
+        env:
+          PYTHONPATH: ${{ github.workspace }}/katacr_source
+        run: |
+          cd katacr_source
+          mkdir -p ../katacr_onnx
+          cat > ../export_models.py <<'PY'
+          from pathlib import Path
+          import json
+          import onnx
+          from katacr.yolov8.train import YOLO_CR
+
+          root = Path("..").resolve()
+          output = root / "katacr_onnx"
+          models = [
+              ("detector1", Path("detector1_v0.7.13.pt")),
+              ("detector2", Path("detector2_v0.7.13.pt")),
+          ]
+          report = {}
+          for name, weight in models:
+              model = YOLO_CR(str(weight), task="detect", verbose=False)
+              exported = model.export(
+                  format="onnx",
+                  imgsz=(576, 896),
+                  opset=12,
+                  simplify=False,
+                  dynamic=False,
+                  half=False,
+                  nms=False,
+              )
+              exported = Path(exported)
+              target = output / f"{name}.onnx"
+              target.write_bytes(exported.read_bytes())
+              graph = onnx.load(str(target))
+              onnx.checker.check_model(graph)
+              inputs = [{"name": x.name, "shape": [d.dim_value or d.dim_param for d in x.type.tensor_type.shape.dim]} for x in graph.graph.input]
+              outputs = [{"name": x.name, "shape": [d.dim_value or d.dim_param for d in x.type.tensor_type.shape.dim]} for x in graph.graph.output]
+              report[name] = {
+                  "weight": str(weight),
+                  "onnx_bytes": target.stat().st_size,
+                  "inputs": inputs,
+                  "outputs": outputs,
+                  "opset": graph.opset_import[0].version,
+              }
+              print(name, json.dumps(report[name]))
+          (output / "model_report.json").write_text(json.dumps(report, indent=2))
+          PY
+          python ../export_models.py
+
+      - name: Upload converted models for Android compatibility review
+        uses: actions/upload-artifact@v4
+        with:
+          name: KataCR-ONNX-Conversion-Test
+          path: |
+            katacr_onnx/*.onnx
+            katacr_onnx/model_report.json
+            KATACR-LICENSE
+          if-no-files-found: error
+          retention-days: 7
