@@ -23,8 +23,8 @@ class OnnxUnitDetector(
 ) : AutoCloseable {
 
     companion object {
-        private const val INPUT_WIDTH = 352
-        private const val INPUT_HEIGHT = 480
+        private const val INPUT_WIDTH = 368
+        private const val INPUT_HEIGHT = 489
         private const val ROWS = 32
         private const val COLS = 18
         private const val MODEL_ROWS = 64
@@ -167,7 +167,7 @@ class OnnxUnitDetector(
     @Synchronized
     fun detect(rgb: ByteArray): List<UnitDetectionResult> {
         require(rgb.size == INPUT_WIDTH * INPUT_HEIGHT * 3) {
-            "Expected RGB input 352x480"
+            "Expected RGB input 368x489"
         }
 
         val buffer = ByteBuffer.allocateDirect(rgb.size)
