@@ -57,12 +57,15 @@ class OverlayCaptureService : Service() {
     private val segmentViews = mutableListOf<ElixirSegmentView>()
     private var detector: OnnxUnitDetector? = null
 
-    private data class PendingUnit(
-        val name: String, val side: String, var x: Float, var y: Float,
-        var count: Int, var lastSeen: Long
+    private data class UnitTrack(
+        val name: String, val side: String,
+        var x: Float, var y: Float,
+        var vx: Float, var vy: Float,
+        var confidence: Float, var hits: Int,
+        var lastSeen: Long
     )
     private data class EnemyTrack(val name: String, var x: Float, var y: Float, var lastSeen: Long)
-    private val pendingUnits = mutableListOf<PendingUnit>()
+    private val unitTracks = mutableListOf<UnitTrack>()
     private val enemyTracks = mutableListOf<EnemyTrack>()
     private var estimatedElixir = 5f
     private var lastElixirUpdate = 0L
@@ -191,42 +194,61 @@ class OverlayCaptureService : Service() {
         return output
     }
 
-    // Match each detection to a different pending track, so same-name troops remain separate.
+    // Track troops independently and keep their markers alive briefly through missed frames.
+    // Position smoothing and velocity prediction make each marker follow troop movement.
     private fun confirmDetections(raw: List<UnitDetectionResult>, now: Long): List<UnitDetectionResult> {
-        pendingUnits.removeAll { now - it.lastSeen > 1400L }
+        unitTracks.removeAll { now - it.lastSeen > 1100L }
         val used = mutableSetOf<Int>()
-        val confirmed = mutableListOf<UnitDetectionResult>()
+
         for (d in raw) {
-            val matchIndex = pendingUnits.indices
+            val matchIndex = unitTracks.indices
                 .filter { index ->
+                    val t = unitTracks[index]
+                    val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.7f)
+                    val predictedX = t.x + t.vx * age
+                    val predictedY = t.y + t.vy * age
                     index !in used &&
-                    pendingUnits[index].name == d.name &&
-                    pendingUnits[index].side == d.side &&
-                    now - pendingUnits[index].lastSeen <= 1000L &&
-                    hypot(
-                        (pendingUnits[index].x - d.x).toDouble(),
-                        (pendingUnits[index].y - d.y).toDouble()
-                    ) < 1.25
+                        t.name == d.name && t.side == d.side &&
+                        now - t.lastSeen <= 1000L &&
+                        hypot((predictedX - d.x).toDouble(), (predictedY - d.y).toDouble()) < 2.0
                 }
                 .minByOrNull { index ->
+                    val t = unitTracks[index]
+                    val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.7f)
                     hypot(
-                        (pendingUnits[index].x - d.x).toDouble(),
-                        (pendingUnits[index].y - d.y).toDouble()
+                        (t.x + t.vx * age - d.x).toDouble(),
+                        (t.y + t.vy * age - d.y).toDouble()
                     )
                 }
+
             if (matchIndex == null) {
-                pendingUnits.add(PendingUnit(d.name, d.side, d.x, d.y, 1, now))
+                unitTracks.add(UnitTrack(d.name, d.side, d.x, d.y, 0f, 0f, d.confidence, 1, now))
             } else {
                 used.add(matchIndex)
-                val p = pendingUnits[matchIndex]
-                p.x = d.x
-                p.y = d.y
-                p.count++
-                p.lastSeen = now
-                if (p.count >= 2) confirmed.add(d)
+                val t = unitTracks[matchIndex]
+                val dt = ((now - t.lastSeen).coerceAtLeast(1L) / 1000f).coerceAtLeast(0.05f)
+                val measuredVx = ((d.x - t.x) / dt).coerceIn(-5f, 5f)
+                val measuredVy = ((d.y - t.y) / dt).coerceIn(-5f, 5f)
+                t.vx = t.vx * 0.45f + measuredVx * 0.55f
+                t.vy = t.vy * 0.45f + measuredVy * 0.55f
+                t.x = t.x * 0.35f + d.x * 0.65f
+                t.y = t.y * 0.35f + d.y * 0.65f
+                t.confidence = d.confidence
+                t.hits++
+                t.lastSeen = now
             }
         }
-        return confirmed
+
+        return unitTracks.filter { it.hits >= 2 && now - it.lastSeen <= 850L }.map { t ->
+            val missedSeconds = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.45f)
+            UnitDetectionResult(
+                name = t.name,
+                side = t.side,
+                confidence = t.confidence,
+                x = t.x + t.vx * missedSeconds * 0.65f,
+                y = t.y + t.vy * missedSeconds * 0.65f
+            )
+        }
     }
 
     private fun updateElixirEstimate(detections: List<UnitDetectionResult>, now: Long) {
