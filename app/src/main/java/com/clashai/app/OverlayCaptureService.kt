@@ -10,6 +10,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import org.json.JSONObject
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -55,14 +57,18 @@ class OverlayCaptureService : Service() {
     private var markersView: UnitMarkersView? = null
     private var elixirText: TextView? = null
     private val segmentViews = mutableListOf<ElixirSegmentView>()
+    private val enemyCardSlots = mutableListOf<TextView>()
+    private val playedEnemyCards = mutableListOf<String>()
+    private val unitToCards = mutableMapOf<String, MutableList<String>>()
     private var detector: OnnxUnitDetector? = null
 
     private data class UnitTrack(
-        val name: String, val side: String,
+        var name: String, val side: String,
         var x: Float, var y: Float,
         var vx: Float, var vy: Float,
         var confidence: Float, var hits: Int,
-        var lastSeen: Long
+        var lastSeen: Long,
+        val nameScores: MutableMap<String, Float> = mutableMapOf()
     )
     private data class EnemyTrack(val name: String, var x: Float, var y: Float, var lastSeen: Long)
     private val unitTracks = mutableListOf<UnitTrack>()
@@ -122,6 +128,7 @@ class OverlayCaptureService : Service() {
     private fun startCapture(resultCode: Int, resultData: Intent) {
         try {
             detector = OnnxUnitDetector(assets)
+            loadOpponentCardDatabase()
             analysisThread = HandlerThread("ClashAI-UnitAnalysis").apply { start() }
             analysisHandler = Handler(analysisThread!!.looper)
 
@@ -207,10 +214,10 @@ class OverlayCaptureService : Service() {
                     val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.7f)
                     val predictedX = t.x + t.vx * age
                     val predictedY = t.y + t.vy * age
-                    index !in used &&
-                        t.name == d.name && t.side == d.side &&
-                        now - t.lastSeen <= 1000L &&
-                        hypot((predictedX - d.x).toDouble(), (predictedY - d.y).toDouble()) < 2.0
+                    val distance = hypot((predictedX - d.x).toDouble(), (predictedY - d.y).toDouble())
+                    index !in used && t.side == d.side &&
+                        now - t.lastSeen <= 1000L && distance < 2.0 &&
+                        (t.name == d.name || distance < 0.85)
                 }
                 .minByOrNull { index ->
                     val t = unitTracks[index]
@@ -222,7 +229,9 @@ class OverlayCaptureService : Service() {
                 }
 
             if (matchIndex == null) {
-                unitTracks.add(UnitTrack(d.name, d.side, d.x, d.y, 0f, 0f, d.confidence, 1, now))
+                val track = UnitTrack(d.name, d.side, d.x, d.y, 0f, 0f, d.confidence, 1, now)
+                track.nameScores[d.name] = d.confidence
+                unitTracks.add(track)
             } else {
                 used.add(matchIndex)
                 val t = unitTracks[matchIndex]
@@ -234,6 +243,15 @@ class OverlayCaptureService : Service() {
                 t.x = t.x * 0.35f + d.x * 0.65f
                 t.y = t.y * 0.35f + d.y * 0.65f
                 t.confidence = d.confidence
+                t.nameScores.keys.toList().forEach { key ->
+                    t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.88f
+                }
+                t.nameScores[d.name] = (t.nameScores[d.name] ?: 0f) + d.confidence
+                val bestName = t.nameScores.maxByOrNull { it.value }
+                val currentScore = t.nameScores[t.name] ?: 0f
+                if (bestName != null && (t.hits <= 2 || bestName.value >= currentScore * 1.35f)) {
+                    t.name = bestName.key
+                }
                 t.hits++
                 t.lastSeen = now
             }
@@ -266,6 +284,7 @@ class OverlayCaptureService : Service() {
             if (p == null) {
                 elixirCosts[d.name]?.let { estimatedElixir = (estimatedElixir - it).coerceAtLeast(0f) }
                 enemyTracks.add(EnemyTrack(d.name, d.x, d.y, now))
+                recordEnemyCard(d.name)
             } else {
                 p.x = d.x
                 p.y = d.y
@@ -277,6 +296,45 @@ class OverlayCaptureService : Service() {
             elixirText?.text = "إكسير الخصم • تقديري: " + "%.1f".format(shown) + " / 10"
             segmentViews.forEachIndexed { index, segment ->
                 segment.fraction = (shown - index).coerceIn(0f, 1f)
+            }
+        }
+    }
+
+    // Card mapping adapted from ClashRoyaleBuildABot game data.
+    // Spell cards are skipped until a dedicated spell recognizer is integrated.
+    private fun loadOpponentCardDatabase() {
+        if (unitToCards.isNotEmpty()) return
+        val root = assets.open("game_data.json").bufferedReader().use { JSONObject(it.readText()) }
+        val cards = root.getJSONObject("cards")
+        val keys = cards.keys()
+        while (keys.hasNext()) {
+            val cardName = keys.next()
+            val card = cards.getJSONObject(cardName)
+            if (card.optString("type") == "spell") continue
+            val units = card.optJSONArray("units") ?: continue
+            for (i in 0 until units.length()) {
+                val unitName = units.optString(i)
+                if (unitName.isNotBlank()) unitToCards.getOrPut(unitName) { mutableListOf() }.add(cardName)
+            }
+        }
+    }
+
+    private fun recordEnemyCard(unitName: String) {
+        val matches = unitToCards[unitName].orEmpty()
+        val cardName = when {
+            unitName in matches -> unitName
+            matches.size == 1 -> matches.first()
+            else -> null
+        } ?: return
+        if (cardName in playedEnemyCards) return
+        if (playedEnemyCards.size == 8) playedEnemyCards.removeAt(0)
+        playedEnemyCards.add(cardName)
+        mainHandler.post {
+            enemyCardSlots.forEachIndexed { index, slot ->
+                val value = playedEnemyCards.getOrNull(index)
+                slot.text = value?.replace('_', ' ') ?: "—"
+                slot.alpha = if (value == null) 0.42f else 1f
+                slot.contentDescription = value ?: "خانة فارغة"
             }
         }
     }
@@ -340,6 +398,41 @@ class OverlayCaptureService : Service() {
         }
         root.addView(elixirText)
         root.addView(segments)
+
+        val cardsTitle = TextView(this).apply {
+            text = "بطاقات الخصم المكتشفة"
+            textSize = 9f
+            setTextColor(0xFFE7DDF5.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, dp(3))
+        }
+        val cardsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        enemyCardSlots.clear()
+        repeat(8) {
+            val slot = TextView(this).apply {
+                text = "—"
+                textSize = 7f
+                maxLines = 2
+                gravity = Gravity.CENTER
+                setTextColor(0xFFFFFFFF.toInt())
+                setPadding(dp(1), dp(3), dp(1), dp(3))
+                background = GradientDrawable().apply {
+                    setColor(0xFF49375F.toInt())
+                    cornerRadius = dp(4).toFloat()
+                    setStroke(dp(1), 0xFF80649F.toInt())
+                }
+                alpha = 0.42f
+            }
+            enemyCardSlots.add(slot)
+            val slotParams = LinearLayout.LayoutParams(0, dp(34), 1f)
+            if (it > 0) slotParams.leftMargin = dp(3)
+            cardsRow.addView(slot, slotParams)
+        }
+        root.addView(cardsTitle)
+        root.addView(cardsRow)
 
         val panelParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
