@@ -159,7 +159,7 @@ class OverlayCaptureService : Service() {
                 try {
                     val raw = detector?.detect(makeModelInput(image)).orEmpty()
                     val detections = confirmDetections(raw, now)
-                    updateElixirEstimate(detections, now)
+                    updateOpponentCards(detections, now)
                     showDetections(detections, image.width, image.height)
                 } catch (e: Exception) {
                     showAnalysisError(e.message ?: "تعذر تحليل الصورة")
@@ -220,7 +220,7 @@ class OverlayCaptureService : Service() {
                         .coerceIn(1.25f, 3.0f)
                     index !in used && t.side == d.side &&
                         now - t.lastSeen <= 1000L && distance < movementAllowance &&
-                        (t.name == d.name || distance < 1.10f)
+                        t.name == d.name
                 }
                 .minByOrNull { index ->
                     val t = unitTracks[index]
@@ -235,6 +235,7 @@ class OverlayCaptureService : Service() {
                 val track = UnitTrack(d.name, d.side, d.x, d.y, 0f, 0f, d.confidence, 1, now, d.showMarker)
                 track.nameScores[d.name] = d.confidence
                 unitTracks.add(track)
+                used.add(unitTracks.lastIndex)
             } else {
                 used.add(matchIndex)
                 val t = unitTracks[matchIndex]
@@ -278,45 +279,35 @@ class OverlayCaptureService : Service() {
         }
     }
 
-    private fun updateElixirEstimate(detections: List<UnitDetectionResult>, now: Long) {
-        if (lastElixirUpdate == 0L) lastElixirUpdate = now
-        val elapsed = (now - lastElixirUpdate).coerceAtLeast(0L) / 1000f
-        estimatedElixir = (estimatedElixir + elapsed / 2.8f).coerceAtMost(10f)
-        lastElixirUpdate = now
+    // Track confirmed enemy deployments for card history only.
+    // Elixir remains unavailable until a reliable direct-reading method exists.
+    private fun updateOpponentCards(detections: List<UnitDetectionResult>, now: Long) {
         enemyTracks.removeAll { now - it.lastSeen > 3500L }
         for (d in detections.filter { it.side == "enemy" }) {
-            val p = enemyTracks.firstOrNull {
+            val track = enemyTracks.firstOrNull {
                 val distance = hypot((it.x - d.x).toDouble(), (it.y - d.y).toDouble())
-                distance < 2.4 && (it.name == d.name || distance < 1.15)
+                it.name == d.name && distance < 2.4
             }
-            if (p == null) {
-                val track = EnemyTrack(d.name, d.x, d.y, now, maxConfidence = d.confidence)
-                enemyTracks.add(track)
-                // A single very confident observation is enough; otherwise wait for a second real sighting.
+            if (track == null) {
+                val created = EnemyTrack(
+                    d.name, d.x, d.y, now,
+                    maxConfidence = d.confidence
+                )
+                enemyTracks.add(created)
                 if (d.confidence >= 0.75f) {
-                    elixirCosts[d.name]?.let { estimatedElixir = (estimatedElixir - it).coerceAtLeast(0f) }
-                    track.charged = true
+                    created.charged = true
                     recordEnemyCard(d.name)
                 }
             } else {
-                p.name = d.name
-                p.x = d.x
-                p.y = d.y
-                p.lastSeen = now
-                p.hits++
-                p.maxConfidence = maxOf(p.maxConfidence, d.confidence)
-                if (!p.charged && (p.hits >= 2 || p.maxConfidence >= 0.75f)) {
-                    elixirCosts[p.name]?.let { estimatedElixir = (estimatedElixir - it).coerceAtLeast(0f) }
-                    p.charged = true
-                    recordEnemyCard(p.name)
+                track.x = d.x
+                track.y = d.y
+                track.lastSeen = now
+                track.hits++
+                track.maxConfidence = maxOf(track.maxConfidence, d.confidence)
+                if (!track.charged && (track.hits >= 2 || track.maxConfidence >= 0.75f)) {
+                    track.charged = true
+                    recordEnemyCard(track.name)
                 }
-            }
-        }
-        val shown = estimatedElixir.coerceIn(0f, 10f)
-        mainHandler.post {
-            elixirText?.text = "إكسير الخصم • تقديري: " + "%.1f".format(shown) + " / 10"
-            segmentViews.forEachIndexed { index, segment ->
-                segment.fraction = (shown - index).coerceIn(0f, 1f)
             }
         }
     }
@@ -347,7 +338,6 @@ class OverlayCaptureService : Service() {
             matches.size == 1 -> matches.first()
             else -> null
         } ?: return
-        if (cardName in playedEnemyCards) return
         if (playedEnemyCards.size == 8) playedEnemyCards.removeAt(0)
         playedEnemyCards.add(cardName)
         mainHandler.post {
@@ -399,7 +389,7 @@ class OverlayCaptureService : Service() {
             setBackgroundColor(0xD91A1428.toInt())
         }
         elixirText = TextView(this).apply {
-            text = "إكسير الخصم • تقديري: بانتظار الرصد"
+            text = "إكسير الخصم غير متاح حتى التحقق"
             textSize = 11f
             setTextColor(0xFFFFD36A.toInt())
             gravity = Gravity.CENTER
@@ -412,6 +402,7 @@ class OverlayCaptureService : Service() {
         segmentViews.clear()
         repeat(10) {
             val segment = ElixirSegmentView(this)
+            segment.fraction = 0f
             segmentViews.add(segment)
             val params = LinearLayout.LayoutParams(dp(13), dp(8))
             if (it > 0) params.leftMargin = dp(2)
