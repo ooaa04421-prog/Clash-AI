@@ -60,6 +60,8 @@ class OverlayCaptureService : Service() {
     private val enemyCardSlots = mutableListOf<TextView>()
     private val playedEnemyCards = mutableListOf<String>()
     private val unitToCards = mutableMapOf<String, MutableList<String>>()
+    private val cardIds = mutableMapOf<String, Int>()
+    private var firstLightKnowledge: FirstLightBattleKnowledge? = null
     private var detector: OnnxUnitDetector? = null
 
     private data class UnitTrack(
@@ -129,6 +131,7 @@ class OverlayCaptureService : Service() {
     private fun startCapture(resultCode: Int, resultData: Intent) {
         try {
             detector = OnnxUnitDetector(assets)
+            firstLightKnowledge = FirstLightBattleKnowledge(assets)
             loadOpponentCardDatabase()
             analysisThread = HandlerThread("ClashAI-UnitAnalysis").apply { start() }
             analysisHandler = Handler(analysisThread!!.looper)
@@ -322,6 +325,8 @@ class OverlayCaptureService : Service() {
         while (keys.hasNext()) {
             val cardName = keys.next()
             val card = cards.getJSONObject(cardName)
+            val cardId = card.optInt("id", -1)
+            if (cardId > 0) cardIds[cardName] = cardId
             if (card.optString("type") == "spell") continue
             val units = card.optJSONArray("units") ?: continue
             for (i in 0 until units.length()) {
@@ -345,7 +350,13 @@ class OverlayCaptureService : Service() {
                 val value = playedEnemyCards.getOrNull(index)
                 slot.text = value?.replace('_', ' ') ?: "—"
                 slot.alpha = if (value == null) 0.42f else 1f
-                slot.contentDescription = value ?: "خانة فارغة"
+                val cardId = value?.let { cardIds[it] } ?: -1
+                val forms = if (cardId > 0) firstLightKnowledge?.formAvailability(cardId) else null
+                slot.contentDescription = when {
+                    value == null -> "خانة فارغة"
+                    forms != null && forms > 0 -> "$value؛ توجد بيانات أشكال/قدرات محتملة، لكن الشكل الفعلي غير مؤكد بصرياً"
+                    else -> value
+                }
             }
         }
     }
@@ -449,7 +460,13 @@ class OverlayCaptureService : Service() {
             val value = playedEnemyCards.getOrNull(index)
             slot.text = value?.replace('_', ' ') ?: "—"
             slot.alpha = if (value == null) 0.42f else 1f
-            slot.contentDescription = value ?: "خانة فارغة"
+            val cardId = value?.let { cardIds[it] } ?: -1
+            val forms = if (cardId > 0) firstLightKnowledge?.formAvailability(cardId) else null
+            slot.contentDescription = when {
+                value == null -> "خانة فارغة"
+                forms != null && forms > 0 -> "$value؛ توجد بيانات أشكال/قدرات محتملة، لكن الشكل الفعلي غير مؤكد بصرياً"
+                else -> value
+            }
         }
 
         val panelParams = WindowManager.LayoutParams(
