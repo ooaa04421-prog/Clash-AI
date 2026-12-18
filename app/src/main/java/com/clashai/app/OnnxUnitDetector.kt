@@ -15,7 +15,11 @@ data class UnitDetectionResult(
     val confidence: Float,
     val x: Float,
     val y: Float,
-    val showMarker: Boolean = true
+    val showMarker: Boolean = true,
+    val left: Float = 0f,
+    val top: Float = 0f,
+    val right: Float = 1f,
+    val bottom: Float = 1f
 )
 
 class OnnxUnitDetector(
