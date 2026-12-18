@@ -135,16 +135,24 @@ class OverlayCaptureService : Service() {
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
         try {
-            // Prefer KataCR dual detection. Keep the previous detector as a runtime
-            // fallback if either KataCR model or its label assets cannot initialize.
-            kataDetector = try { OnnxKataCRDetector(assets) } catch (_: Exception) { null }
-            if (kataDetector == null) {
-                detector = OnnxArenaDetector(assets)
-                unitDetector = OnnxUnitDetector(assets)
-            }
-            loadOpponentCardDatabase()
+            // ONNX models are large. Never create sessions or read model assets on
+            // the service's main thread: doing so can trigger an Android ANR.
             analysisThread = HandlerThread("ClashAI-UnitAnalysis").apply { start() }
             analysisHandler = Handler(analysisThread!!.looper)
+            analysisHandler!!.post {
+                try {
+                    // Prefer KataCR dual detection. Keep the previous detector as a runtime
+                    // fallback if either KataCR model or its label assets cannot initialize.
+                    kataDetector = try { OnnxKataCRDetector(assets) } catch (_: Exception) { null }
+                    if (kataDetector == null) {
+                        detector = OnnxArenaDetector(assets)
+                        unitDetector = OnnxUnitDetector(assets)
+                    }
+                    loadOpponentCardDatabase()
+                } catch (e: Exception) {
+                    showAnalysisError(e.message ?: "تعذر تحميل نماذج الكشف")
+                }
+            }
 
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, resultData)
