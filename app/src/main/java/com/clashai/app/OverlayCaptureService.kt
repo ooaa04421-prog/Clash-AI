@@ -235,6 +235,7 @@ class OverlayCaptureService : Service() {
                 val track = UnitTrack(d.name, d.side, d.x, d.y, 0f, 0f, d.confidence, 1, now, d.showMarker)
                 track.nameScores[d.name] = d.confidence
                 unitTracks.add(track)
+                used.add(unitTracks.lastIndex)
             } else {
                 used.add(matchIndex)
                 val t = unitTracks[matchIndex]
@@ -278,11 +279,9 @@ class OverlayCaptureService : Service() {
         }
     }
 
+    // Keep opponent card history, but do not publish an elixir estimate until
+    // a reliable elixir-bar recognizer is integrated and validated.
     private fun updateElixirEstimate(detections: List<UnitDetectionResult>, now: Long) {
-        if (lastElixirUpdate == 0L) lastElixirUpdate = now
-        val elapsed = (now - lastElixirUpdate).coerceAtLeast(0L) / 1000f
-        estimatedElixir = (estimatedElixir + elapsed / 2.8f).coerceAtMost(10f)
-        lastElixirUpdate = now
         enemyTracks.removeAll { now - it.lastSeen > 3500L }
         for (d in detections.filter { it.side == "enemy" }) {
             val p = enemyTracks.firstOrNull {
@@ -292,9 +291,7 @@ class OverlayCaptureService : Service() {
             if (p == null) {
                 val track = EnemyTrack(d.name, d.x, d.y, now, maxConfidence = d.confidence)
                 enemyTracks.add(track)
-                // A single very confident observation is enough; otherwise wait for a second real sighting.
                 if (d.confidence >= 0.75f) {
-                    elixirCosts[d.name]?.let { estimatedElixir = (estimatedElixir - it).coerceAtLeast(0f) }
                     track.charged = true
                     recordEnemyCard(d.name)
                 }
@@ -306,18 +303,14 @@ class OverlayCaptureService : Service() {
                 p.hits++
                 p.maxConfidence = maxOf(p.maxConfidence, d.confidence)
                 if (!p.charged && (p.hits >= 2 || p.maxConfidence >= 0.75f)) {
-                    elixirCosts[p.name]?.let { estimatedElixir = (estimatedElixir - it).coerceAtLeast(0f) }
                     p.charged = true
                     recordEnemyCard(p.name)
                 }
             }
         }
-        val shown = estimatedElixir.coerceIn(0f, 10f)
         mainHandler.post {
-            elixirText?.text = "إكسير الخصم • تقديري: " + "%.1f".format(shown) + " / 10"
-            segmentViews.forEachIndexed { index, segment ->
-                segment.fraction = (shown - index).coerceIn(0f, 1f)
-            }
+            elixirText?.text = "إكسير الخصم غير متاح حتى التحقق"
+            segmentViews.forEach { it.fraction = 0f }
         }
     }
 
