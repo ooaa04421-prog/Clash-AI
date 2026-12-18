@@ -675,46 +675,26 @@ private class UnitMarkersView(context: Context) : View(context) {
         invalidate()
     }
 
-    private fun unitSize(name: String): Pair<Float, Float> {
-        return when {
-            name.contains("golem") || name.contains("pekka") || name.contains("mega_knight") ||
-                name.contains("giant") || name.contains("lava_hound") || name.contains("electro_giant") -> 2.05f to 2.15f
-            name.contains("spirit") || name.contains("skeleton") || name.contains("bat") ||
-                name.contains("goblin") || name.contains("minion") -> 1.05f to 1.10f
-            name.contains("dragon") || name.contains("balloon") || name.contains("witch") ||
-                name.contains("bowler") || name.contains("executioner") -> 1.65f to 1.75f
-            else -> 1.40f to 1.55f
-        }
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val sx = capturedWidth / BASE_WIDTH
-        val sy = capturedHeight / BASE_HEIGHT
-        val tileW = (CROP_W / COLS) * sx
-        val tileH = (CROP_H / ROWS) * sy
+        val screenW = capturedWidth.toFloat()
+        val screenH = capturedHeight.toFloat()
 
         for (unit in detections) {
-            val centerX = (LEFT + (unit.x + 0.5f) / COLS * CROP_W) * sx
-            val footY = (TOP + (ROWS - 0.5f - unit.y) / ROWS * CROP_H) * sy
-            val size = unitSize(unit.name)
-            // Troops farther up the arena appear smaller; keep the box anchored to the detected feet.
-            val perspective = (0.72f + 0.28f * ((ROWS - unit.y) / ROWS)).coerceIn(0.72f, 1.0f)
-            val boxW = tileW * size.first * perspective
-            val boxH = tileH * size.second * perspective
-            rect.set(
-                (centerX - boxW / 2f).coerceAtLeast(1f),
-                (footY - boxH).coerceAtLeast(1f),
-                (centerX + boxW / 2f).coerceAtMost(width - 1f),
-                (footY).coerceAtMost(height - 1f)
-            )
+            // The detector returns the actual YOLO box inside the arena crop.
+            // Map that box directly to the captured screen instead of guessing troop size.
+            val left = ((0.025f + unit.left * 0.95f) * screenW).coerceIn(1f, screenW - 1f)
+            val top = ((0.115f + unit.top * 0.727f) * screenH).coerceIn(1f, screenH - 1f)
+            val right = ((0.025f + unit.right * 0.95f) * screenW).coerceIn(left + 1f, screenW - 1f)
+            val bottom = ((0.115f + unit.bottom * 0.727f) * screenH).coerceIn(top + 1f, screenH - 1f)
+            rect.set(left, top, right, bottom)
+
             val isEnemy = unit.side == "enemy"
             canvas.drawRoundRect(rect, 8f, 8f, if (isEnemy) enemyPaint else allyPaint)
-            // High-contrast name label stays visually attached to the troop marker.
             val label = unit.name.replace('_', ' ')
             val textPaint = if (isEnemy) enemyText else allyText
             val labelWidth = textPaint.measureText(label) + 16f
-            val labelLeft = rect.left.coerceAtMost((width - labelWidth - 2f).coerceAtLeast(2f))
+            val labelLeft = rect.left.coerceAtMost((screenW - labelWidth - 2f).coerceAtLeast(2f))
             val labelBottom = (rect.top - 5f).coerceAtLeast(42f)
             val labelRect = RectF(
                 labelLeft,
