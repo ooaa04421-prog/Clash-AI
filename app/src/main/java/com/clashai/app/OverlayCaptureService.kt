@@ -60,6 +60,7 @@ class OverlayCaptureService : Service() {
     private val enemyCardSlots = mutableListOf<TextView>()
     private val playedEnemyCards = mutableListOf<String>()
     private val unitToCards = mutableMapOf<String, MutableList<String>>()
+    private val cardDisplayNames = mutableMapOf<String, String>()
     private var detector: OnnxArenaDetector? = null
     private var unitDetector: OnnxUnitDetector? = null
     private val spellTracks = mutableListOf<SpellTrack>()
@@ -435,11 +436,17 @@ class OverlayCaptureService : Service() {
     private fun loadOpponentCardDatabase() {
         if (unitToCards.isNotEmpty()) return
         val root = assets.open("game_data.json").bufferedReader().use { JSONObject(it.readText()) }
+        val catalog = root.optJSONObject("catalog")
         val cards = root.getJSONObject("cards")
         val keys = cards.keys()
         while (keys.hasNext()) {
             val cardName = keys.next()
             val card = cards.getJSONObject(cardName)
+            val metadata = catalog?.optJSONObject(card.optJSONObject("catalog")?.optString("key") ?: cardName)
+            val embedded = card.optJSONObject("catalog")
+            cardDisplayNames[cardName] = embedded?.optString("name")?.takeIf { !it.isNullOrBlank() }
+                ?: metadata?.optString("name")?.takeIf { !it.isNullOrBlank() }
+                ?: cardName.replace('_', ' ')
             if (card.optString("type") == "spell") continue
             val units = card.optJSONArray("units") ?: continue
             for (i in 0 until units.length()) {
@@ -467,9 +474,9 @@ class OverlayCaptureService : Service() {
         mainHandler.post {
             enemyCardSlots.forEachIndexed { index, slot ->
                 val value = playedEnemyCards.getOrNull(index)
-                slot.text = value?.replace('_', ' ') ?: "—"
+                slot.text = value?.let { cardDisplayNames[it] ?: it.replace('_', ' ') } ?: "—"
                 slot.alpha = if (value == null) 0.42f else 1f
-                slot.contentDescription = value ?: "خانة فارغة"
+                slot.contentDescription = value?.let { cardDisplayNames[it] ?: it } ?: "خانة فارغة"
             }
         }
     }
