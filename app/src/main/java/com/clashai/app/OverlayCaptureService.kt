@@ -41,10 +41,10 @@ class OverlayCaptureService : Service() {
         private const val NOTIFICATION_ID = 73
         private const val MODEL_SCREEN_WIDTH = 368
         private const val MODEL_SCREEN_HEIGHT = 652
-        private const val CROP_LEFT = 0
+        private const val CROP_LEFT = 8
         private const val CROP_TOP = 33
-        private const val CROP_WIDTH = 368
-        private const val CROP_HEIGHT = 489
+        private const val CROP_WIDTH = 352
+        private const val CROP_HEIGHT = 480
         private const val INFERENCE_INTERVAL_MS = 180L
     }
 
