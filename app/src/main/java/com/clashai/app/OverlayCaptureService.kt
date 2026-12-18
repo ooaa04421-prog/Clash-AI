@@ -71,7 +71,7 @@ class OverlayCaptureService : Service() {
         var showMarker: Boolean,
         val nameScores: MutableMap<String, Float> = mutableMapOf()
     )
-    private data class EnemyTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long)
+    private data class EnemyTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long, var hits: Int = 1, var maxConfidence: Float = 0f, var charged: Boolean = false)
     private val unitTracks = mutableListOf<UnitTrack>()
     private val enemyTracks = mutableListOf<EnemyTrack>()
     private var estimatedElixir = 5f
@@ -218,7 +218,7 @@ class OverlayCaptureService : Service() {
                     val distance = hypot((predictedX - d.x).toDouble(), (predictedY - d.y).toDouble())
                     index !in used && t.side == d.side &&
                         now - t.lastSeen <= 1000L && distance < 2.0 &&
-                        (t.name == d.name || distance < 0.85)
+                        (t.name == d.name || distance < 1.15)
                 }
                 .minByOrNull { index ->
                     val t = unitTracks[index]
@@ -246,7 +246,7 @@ class OverlayCaptureService : Service() {
                 t.confidence = d.confidence
                 t.showMarker = d.showMarker
                 t.nameScores.keys.toList().forEach { key ->
-                    t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.88f
+                    t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.96f
                 }
                 t.nameScores[d.name] = (t.nameScores[d.name] ?: 0f) + d.confidence
                 val bestName = t.nameScores.maxByOrNull { it.value }
@@ -282,17 +282,29 @@ class OverlayCaptureService : Service() {
         for (d in detections.filter { it.side == "enemy" }) {
             val p = enemyTracks.firstOrNull {
                 val distance = hypot((it.x - d.x).toDouble(), (it.y - d.y).toDouble())
-                distance < 2.4 && (it.name == d.name || distance < 0.85)
+                distance < 2.4 && (it.name == d.name || distance < 1.15)
             }
             if (p == null) {
-                elixirCosts[d.name]?.let { estimatedElixir = (estimatedElixir - it).coerceAtLeast(0f) }
-                enemyTracks.add(EnemyTrack(d.name, d.x, d.y, now))
-                recordEnemyCard(d.name)
+                val track = EnemyTrack(d.name, d.x, d.y, now, maxConfidence = d.confidence)
+                enemyTracks.add(track)
+                // A single very confident observation is enough; otherwise wait for a second real sighting.
+                if (d.confidence >= 0.75f) {
+                    elixirCosts[d.name]?.let { estimatedElixir = (estimatedElixir - it).coerceAtLeast(0f) }
+                    track.charged = true
+                    recordEnemyCard(d.name)
+                }
             } else {
                 p.name = d.name
                 p.x = d.x
                 p.y = d.y
                 p.lastSeen = now
+                p.hits++
+                p.maxConfidence = maxOf(p.maxConfidence, d.confidence)
+                if (!p.charged && (p.hits >= 2 || p.maxConfidence >= 0.75f)) {
+                    elixirCosts[p.name]?.let { estimatedElixir = (estimatedElixir - it).coerceAtLeast(0f) }
+                    p.charged = true
+                    recordEnemyCard(p.name)
+                }
             }
         }
         val shown = estimatedElixir.coerceIn(0f, 10f)
