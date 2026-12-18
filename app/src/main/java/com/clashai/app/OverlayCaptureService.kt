@@ -135,24 +135,10 @@ class OverlayCaptureService : Service() {
 
     private fun startCapture(resultCode: Int, resultData: Intent) {
         try {
-            // ONNX models are large. Never create sessions or read model assets on
-            // the service's main thread: doing so can trigger an Android ANR.
-            analysisThread = HandlerThread("ClashAI-UnitAnalysis").apply { start() }
+            // Diagnostic isolation build: do not initialize ONNX models.
+            // Keep a background handler for ImageReader callbacks.
+            analysisThread = HandlerThread("ClashAI-OverlayTest").apply { start() }
             analysisHandler = Handler(analysisThread!!.looper)
-            analysisHandler!!.post {
-                try {
-                    // Prefer KataCR dual detection. Keep the previous detector as a runtime
-                    // fallback if either KataCR model or its label assets cannot initialize.
-                    kataDetector = try { OnnxKataCRDetector(assets) } catch (_: Exception) { null }
-                    if (kataDetector == null) {
-                        detector = OnnxArenaDetector(assets)
-                        unitDetector = OnnxUnitDetector(assets)
-                    }
-                    loadOpponentCardDatabase()
-                } catch (e: Exception) {
-                    showAnalysisError(e.message ?: "تعذر تحميل نماذج الكشف")
-                }
-            }
 
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, resultData)
@@ -168,33 +154,11 @@ class OverlayCaptureService : Service() {
             val density = metrics.densityDpi
 
             imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            // Diagnostic isolation build: drain captured frames without inference.
+            // This tests MediaProjection and overlay creation independently of ONNX.
             imageReader?.setOnImageAvailableListener({ reader ->
                 val image = try { reader.acquireLatestImage() } catch (_: Exception) { null }
-                    ?: return@setOnImageAvailableListener
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastInferenceAt < INFERENCE_INTERVAL_MS) {
-                    image.close()
-                    return@setOnImageAvailableListener
-                }
-                lastInferenceAt = now
-                try {
-                    val arena = kataDetector?.detect(image) ?: detector?.detect(image).orEmpty()
-                    // KataCR predicts both class and friendly/enemy belong directly.
-                    // The older detector keeps its existing tile-assisted fallback path.
-                    val raw = if (kataDetector != null) {
-                        buildKataCRTroopDetections(arena)
-                    } else {
-                        buildVerifiedTroopDetections(arena, image)
-                    }
-                    val detections = confirmDetections(raw, now)
-                    updateElixirEstimate(detections, now)
-                    updateSpellHistory(arena.filter { it.category == "spell" }, now)
-                    showDetections(detections, image.width, image.height)
-                } catch (e: Exception) {
-                    showAnalysisError(e.message ?: "تعذر تحليل الصورة")
-                } finally {
-                    image.close()
-                }
+                image?.close()
             }, analysisHandler)
 
             virtualDisplay = projection?.createVirtualDisplay(
