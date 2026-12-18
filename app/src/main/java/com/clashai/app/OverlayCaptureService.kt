@@ -228,13 +228,15 @@ class OverlayCaptureService : Service() {
         rowStride: Int,
         pixelStride: Int
     ) {
-        val visible = detections.sortedByDescending { it.confidence }.take(10)
-        val text = if (visible.isEmpty()) "لم يتم رصد جنود في هذه اللقطة" else
-            visible.joinToString("\n") {
-                val side = if (it.side == "ally") "صديق" else "خصم"
-                val name = it.name.replace('_', ' ')
-                "$side: $name  ${"%.0f".format(it.confidence * 100)}%"
-            }
+        val sorted = detections.sortedByDescending { it.confidence }
+        val visible = sorted.take(3)
+        val lines = visible.map {
+            val side = if (it.side == "ally") "صديق" else "خصم"
+            val name = it.name.replace('_', ' ')
+            "$side: $name  ${"%.0f".format(it.confidence * 100)}%"
+        }.toMutableList()
+        if (sorted.size > visible.size) lines.add("و ${sorted.size - visible.size} آخرين...")
+        val text = if (lines.isEmpty()) "لا توجد وحدات مؤكدة" else lines.joinToString("\\n")
         mainHandler.post {
             unitsText?.text = text
             statusText?.text = "الصورة: ${imageWidth}×${imageHeight} • row=${rowStride} • pixel=${pixelStride} • رصد=${detections.size}"
@@ -253,18 +255,18 @@ class OverlayCaptureService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(18, 10, 18, 10)
+            setPadding(12, 5, 12, 5)
             setBackgroundColor(0xEE17231F.toInt())
         }
         val title = TextView(this).apply {
             text = "إكسير الخصم التقديري (تجريبي)"
-            textSize = 14f
+            textSize = 10f
             setTextColor(0xFFFFFFFF.toInt())
         }
         val heading = TextView(this).apply {
             text = "الجنود المكتشفة:"
-            textSize = 13f
-            setPadding(0, 8, 0, 3)
+            textSize = 11f
+            setPadding(0, 3, 0, 1)
             setTextColor(0xFFB8D7C8.toInt())
         }
         unitsText = TextView(this).apply {
@@ -274,14 +276,14 @@ class OverlayCaptureService : Service() {
         }
         statusText = TextView(this).apply {
             text = "تهيئة محرك الكشف..."
-            textSize = 10f
-            setPadding(0, 6, 0, 0)
+            textSize = 8f
+            setPadding(0, 3, 0, 0)
             setTextColor(0xFFB8D7C8.toInt())
         }
         elixirText = TextView(this).apply {
             text = "إكسير الخصم التقديري: بانتظار الرصد"
             textSize = 12f
-            setPadding(0,5,0,2)
+            setPadding(0,2,0,1)
             setTextColor(0xFFFFD36A.toInt())
         }
         elixirBar = ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
