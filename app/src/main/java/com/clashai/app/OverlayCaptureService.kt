@@ -386,6 +386,7 @@ class OverlayCaptureService : Service() {
             val track = if (matchIndex == null) {
                 SpellTrack(d.name, d.arenaX, d.arenaY, now, maxConfidence = d.confidence).also {
                     spellTracks.add(it)
+                    used.add(spellTracks.lastIndex)
                 }
             } else {
                 used.add(matchIndex)
