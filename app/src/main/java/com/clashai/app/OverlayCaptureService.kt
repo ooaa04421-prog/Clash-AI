@@ -104,8 +104,9 @@ class OverlayCaptureService : Service() {
                 }
                 lastInferenceAt = now
                 try {
+                    val plane = image.planes[0]
                     val detections = detector?.detect(makeModelInput(image)).orEmpty()
-                    showDetections(detections)
+                    showDetections(detections, image.width, image.height, plane.rowStride, plane.pixelStride)
                 } catch (e: Exception) {
                     showAnalysisError(e.message ?: "تعذر تحليل الصورة")
                 } finally {
@@ -149,7 +150,13 @@ class OverlayCaptureService : Service() {
         return output
     }
 
-    private fun showDetections(detections: List<UnitDetectionResult>) {
+    private fun showDetections(
+        detections: List<UnitDetectionResult>,
+        imageWidth: Int,
+        imageHeight: Int,
+        rowStride: Int,
+        pixelStride: Int
+    ) {
         val visible = detections.sortedByDescending { it.confidence }.take(10)
         val text = if (visible.isEmpty()) "لم يتم رصد جنود في هذه اللقطة" else
             visible.joinToString("\n") {
@@ -159,7 +166,7 @@ class OverlayCaptureService : Service() {
             }
         mainHandler.post {
             unitsText?.text = text
-            statusText?.text = "كشف محلي على الهاتف • ${detections.size} رصد"
+            statusText?.text = "الصورة: ${imageWidth}×${imageHeight} • row=${rowStride} • pixel=${pixelStride} • رصد=${detections.size}"
         }
     }
 
