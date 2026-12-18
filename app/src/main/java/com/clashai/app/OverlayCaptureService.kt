@@ -61,6 +61,7 @@ class OverlayCaptureService : Service() {
     private val playedEnemyCards = mutableListOf<String>()
     private val unitToCards = mutableMapOf<String, MutableList<String>>()
     private var detector: OnnxArenaDetector? = null
+    private var unitDetector: OnnxUnitDetector? = null
     private val spellTracks = mutableListOf<SpellTrack>()
     private val spellCardCooldowns = mutableMapOf<String, Long>()
 
@@ -133,6 +134,7 @@ class OverlayCaptureService : Service() {
     private fun startCapture(resultCode: Int, resultData: Intent) {
         try {
             detector = OnnxArenaDetector(assets)
+            unitDetector = OnnxUnitDetector(assets)
             loadOpponentCardDatabase()
             analysisThread = HandlerThread("ClashAI-UnitAnalysis").apply { start() }
             analysisHandler = Handler(analysisThread!!.looper)
@@ -162,17 +164,9 @@ class OverlayCaptureService : Service() {
                 lastInferenceAt = now
                 try {
                     val arena = detector?.detect(image).orEmpty()
-                    val raw = arena.filter { it.category == "troop" }.map { d ->
-                        UnitDetectionResult(
-                            name = d.name,
-                            side = if (d.arenaY <= 0.5f) "enemy" else "ally",
-                            confidence = d.confidence,
-                            x = d.arenaX * 18f - 0.5f,
-                            y = 31.5f - d.arenaY * 32f,
-                            showMarker = true,
-                            left = d.left, top = d.top, right = d.right, bottom = d.bottom
-                        )
-                    }
+                    // A troop is shown only when the independent tile/footpoint model
+                    // and the arena YOLO detector agree on class, side and position.
+                    val raw = buildVerifiedTroopDetections(arena, image)
                     val detections = confirmDetections(raw, now)
                     updateElixirEstimate(detections, now)
                     updateSpellHistory(arena.filter { it.category == "spell" }, now)
@@ -216,6 +210,90 @@ class OverlayCaptureService : Service() {
             }
         }
         return output
+    }
+
+    private fun canonicalUnitName(rawName: String): String {
+        val name = rawName.replace('-', '_')
+        return when (name) {
+            "minipekka" -> "mini_pekka"
+            "phoenix_large" -> "phoenix_big"
+            "brawler" -> "goblin_brawler"
+            "elixir_golem_large" -> "elixir_golem_big"
+            "elixir_golem_medium" -> "elixir_golem_mid"
+            else -> name
+        }
+    }
+
+    private fun buildVerifiedTroopDetections(
+        arena: List<ArenaDetection>,
+        image: Image
+    ): List<UnitDetectionResult> {
+        val unitModel = unitDetector ?: return emptyList()
+        val unitCandidates = unitModel.detect(makeModelInput(image))
+            .filter { it.showMarker && it.confidence >= 0.40f }
+            .sortedByDescending { it.confidence }
+        val yoloCandidates = arena.filter { it.category == "troop" }
+        val usedYolo = mutableSetOf<Int>()
+        val verified = ArrayList<UnitDetectionResult>()
+
+        for (unit in unitCandidates) {
+            // Convert the tile model's 18x32 footpoint into screen coordinates,
+            // then into the exact arena coordinate system used by YOLO.
+            val screenX = (CROP_LEFT + ((unit.x + 0.5f) / 18f) * CROP_WIDTH) / MODEL_SCREEN_WIDTH
+            val screenY = (CROP_TOP + ((31.5f - unit.y) / 32f) * CROP_HEIGHT) / MODEL_SCREEN_HEIGHT
+            val arenaX = (screenX - 0.025f) / 0.95f
+            val arenaY = (screenY - 0.115f) / 0.727f
+            if (arenaX !in 0f..1f || arenaY !in 0f..1f) continue
+
+            val unitGridX = arenaX * 18f - 0.5f
+            val unitGridY = 31.5f - arenaY * 32f
+            val unitName = canonicalUnitName(unit.name)
+            val matchIndex = yoloCandidates.indices
+                .filter { index ->
+                    if (index in usedYolo) return@filter false
+                    val yolo = yoloCandidates[index]
+                    val yoloSide = if (yolo.arenaY <= 0.5f) "enemy" else "ally"
+                    if (yoloSide != unit.side) return@filter false
+                    val yoloName = canonicalUnitName(yolo.name.removeSuffix("_evolution"))
+                    if (yoloName != unitName) return@filter false
+
+                    // Compare footpoints, not box centers: the tile model predicts
+                    // where a troop touches the arena while YOLO returns a full box.
+                    val boxFootX = ((yolo.left + yolo.right) * 0.5f) * 18f - 0.5f
+                    val boxFootY = 31.5f - yolo.bottom * 32f
+                    hypot((boxFootX - unitGridX).toDouble(), (boxFootY - unitGridY).toDouble()) <= 2.0
+                }
+                .minByOrNull { index ->
+                    val yolo = yoloCandidates[index]
+                    val boxFootX = ((yolo.left + yolo.right) * 0.5f) * 18f - 0.5f
+                    val boxFootY = 31.5f - yolo.bottom * 32f
+                    hypot((boxFootX - unitGridX).toDouble(), (boxFootY - unitGridY).toDouble())
+                } ?: continue
+
+            usedYolo.add(matchIndex)
+            val yolo = yoloCandidates[matchIndex]
+            // Evolution labels are retained only when YOLO is strongly confident;
+            // the tile model confirms the base troop, not its evolution state.
+            val finalName = if (
+                yolo.name.endsWith("_evolution") && yolo.confidence >= 0.70f
+            ) yolo.name else unitName
+
+            verified.add(
+                UnitDetectionResult(
+                    name = finalName,
+                    side = unit.side,
+                    confidence = minOf(unit.confidence, yolo.confidence),
+                    x = yolo.arenaX * 18f - 0.5f,
+                    y = 31.5f - yolo.arenaY * 32f,
+                    showMarker = true,
+                    left = yolo.left,
+                    top = yolo.top,
+                    right = yolo.right,
+                    bottom = yolo.bottom
+                )
+            )
+        }
+        return verified
     }
 
     // Match only the same class. Box overlap is preferred; center distance is a
@@ -607,6 +685,7 @@ class OverlayCaptureService : Service() {
         imageReader?.close()
         projection?.stop()
         detector?.close()
+        unitDetector?.close()
         super.onDestroy()
     }
 }
