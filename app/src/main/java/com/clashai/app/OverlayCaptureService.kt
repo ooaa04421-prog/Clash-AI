@@ -45,7 +45,7 @@ class OverlayCaptureService : Service() {
         private const val CROP_TOP = 33
         private const val CROP_WIDTH = 352
         private const val CROP_HEIGHT = 480
-        private const val INFERENCE_INTERVAL_MS = 350L
+        private const val INFERENCE_INTERVAL_MS = 180L
     }
 
     private var projection: MediaProjection? = null
@@ -243,15 +243,15 @@ class OverlayCaptureService : Service() {
                 val measuredVy = ((d.y - t.y) / dt).coerceIn(-5f, 5f)
                 t.vx = t.vx * 0.45f + measuredVx * 0.55f
                 t.vy = t.vy * 0.45f + measuredVy * 0.55f
-                t.x = t.x * 0.35f + d.x * 0.65f
-                t.y = t.y * 0.35f + d.y * 0.65f
+                t.x = t.x * 0.18f + d.x * 0.82f
+                t.y = t.y * 0.18f + d.y * 0.82f
                 // Smooth track confidence so movement and one weak frame do not erase accumulated evidence.
                 t.confidence = (t.confidence * 0.75f + d.confidence * 0.25f)
-                    .coerceAtLeast(t.confidence * 0.92f)
+                    .coerceAtLeast(t.confidence * 0.985f)
                     .coerceAtMost(0.99f)
                 t.showMarker = d.showMarker
                 t.nameScores.keys.toList().forEach { key ->
-                    t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.96f
+                    t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.985f
                 }
                 t.nameScores[d.name] = (t.nameScores[d.name] ?: 0f) + d.confidence
                 val bestName = t.nameScores.maxByOrNull { it.value }
@@ -265,14 +265,14 @@ class OverlayCaptureService : Service() {
         }
 
         return unitTracks.filter {
-            now - it.lastSeen <= 850L && (it.hits >= 2 || it.confidence >= 0.58f)
+            now - it.lastSeen <= 850L && (it.hits >= 2 || it.confidence >= 0.48f)
         }.map { t ->
             UnitDetectionResult(
                 name = t.name,
                 side = t.side,
                 confidence = t.confidence,
-                x = t.x,
-                y = t.y,
+                x = (t.x + t.vx * 0.12f).coerceIn(0f, 17.5f),
+                y = (t.y + t.vy * 0.12f).coerceIn(0f, 31.5f),
                 showMarker = t.showMarker
             )
         }
@@ -560,18 +560,21 @@ private class UnitMarkersView(context: Context) : View(context) {
         strokeWidth = 3.5f
     }
     private val enemyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFF5555.toInt()
-        textSize = 27f
+        color = 0xFFFFFFFF.toInt()
+        textSize = 35f
         style = Paint.Style.FILL
+        isFakeBoldText = true
         setShadowLayer(4f, 1f, 1f, 0xFF000000.toInt())
     }
     private val allyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFF55FF91.toInt()
-        textSize = 27f
+        color = 0xFFFFFFFF.toInt()
+        textSize = 35f
         style = Paint.Style.FILL
+        isFakeBoldText = true
         setShadowLayer(4f, 1f, 1f, 0xFF000000.toInt())
     }
     private val rect = RectF()
+    private val labelBackground = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6000000.toInt() }
 
     fun update(items: List<UnitDetectionResult>, width: Int, height: Int) {
         detections = items.toList()
@@ -615,13 +618,20 @@ private class UnitMarkersView(context: Context) : View(context) {
             )
             val isEnemy = unit.side == "enemy"
             canvas.drawRoundRect(rect, 8f, 8f, if (isEnemy) enemyPaint else allyPaint)
-            val label = unit.name.replace('_', ' ') + " " + "%.0f".format(unit.confidence * 100) + "%"
-            canvas.drawText(
-                label,
-                rect.left,
-                (rect.top - 7f).coerceAtLeast(28f),
-                if (isEnemy) enemyText else allyText
+            // High-contrast name label stays visually attached to the troop marker.
+            val label = unit.name.replace('_', ' ')
+            val textPaint = if (isEnemy) enemyText else allyText
+            val labelWidth = textPaint.measureText(label) + 16f
+            val labelLeft = rect.left.coerceAtMost((width - labelWidth - 2f).coerceAtLeast(2f))
+            val labelBottom = (rect.top - 5f).coerceAtLeast(42f)
+            val labelRect = RectF(
+                labelLeft,
+                (labelBottom - 38f).coerceAtLeast(2f),
+                labelLeft + labelWidth,
+                labelBottom
             )
+            canvas.drawRoundRect(labelRect, 7f, 7f, labelBackground)
+            canvas.drawText(label, labelLeft + 8f, labelBottom - 10f, textPaint)
         }
     }
 }
