@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - clash-bot-engine
+      - overlay-crash-isolation
     paths:
       - ".github/workflows/prepare-katacr.yml"
       - "app/src/main/java/com/clashai/app/OverlayCaptureService.kt"
