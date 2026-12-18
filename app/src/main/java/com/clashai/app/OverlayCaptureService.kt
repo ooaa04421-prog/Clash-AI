@@ -43,7 +43,7 @@ class OverlayCaptureService : Service() {
         private const val CROP_TOP = 33
         private const val CROP_WIDTH = 352
         private const val CROP_HEIGHT = 480
-        private const val INFERENCE_INTERVAL_MS = 500L
+        private const val INFERENCE_INTERVAL_MS = 350L
     }
 
     private var projection: MediaProjection? = null
@@ -239,14 +239,15 @@ class OverlayCaptureService : Service() {
             }
         }
 
-        return unitTracks.filter { it.hits >= 2 && now - it.lastSeen <= 850L }.map { t ->
-            val missedSeconds = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.45f)
+        return unitTracks.filter {
+            now - it.lastSeen <= 850L && (it.hits >= 2 || it.confidence >= 0.58f)
+        }.map { t ->
             UnitDetectionResult(
                 name = t.name,
                 side = t.side,
                 confidence = t.confidence,
-                x = t.x + t.vx * missedSeconds * 0.65f,
-                y = t.y + t.vy * missedSeconds * 0.65f
+                x = t.x,
+                y = t.y
             )
         }
     }
@@ -459,6 +460,18 @@ private class UnitMarkersView(context: Context) : View(context) {
         invalidate()
     }
 
+    private fun unitSize(name: String): Pair<Float, Float> {
+        return when {
+            name.contains("golem") || name.contains("pekka") || name.contains("mega_knight") ||
+                name.contains("giant") || name.contains("lava_hound") || name.contains("electro_giant") -> 2.05f to 2.15f
+            name.contains("spirit") || name.contains("skeleton") || name.contains("bat") ||
+                name.contains("goblin") || name.contains("minion") -> 1.05f to 1.10f
+            name.contains("dragon") || name.contains("balloon") || name.contains("witch") ||
+                name.contains("bowler") || name.contains("executioner") -> 1.65f to 1.75f
+            else -> 1.40f to 1.55f
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val sx = capturedWidth / BASE_WIDTH
@@ -469,8 +482,11 @@ private class UnitMarkersView(context: Context) : View(context) {
         for (unit in detections) {
             val centerX = (LEFT + (unit.x + 0.5f) / COLS * CROP_W) * sx
             val footY = (TOP + (ROWS - 0.5f - unit.y) / ROWS * CROP_H) * sy
-            val boxW = tileW * 1.45f
-            val boxH = tileH * 1.45f
+            val size = unitSize(unit.name)
+            // Troops farther up the arena appear smaller; keep the box anchored to the detected feet.
+            val perspective = (0.72f + 0.28f * ((ROWS - unit.y) / ROWS)).coerceIn(0.72f, 1.0f)
+            val boxW = tileW * size.first * perspective
+            val boxH = tileH * size.second * perspective
             rect.set(
                 (centerX - boxW / 2f).coerceAtLeast(1f),
                 (footY - boxH).coerceAtLeast(1f),
