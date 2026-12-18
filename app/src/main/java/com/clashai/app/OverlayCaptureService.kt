@@ -218,91 +218,99 @@ class OverlayCaptureService : Service() {
         return output
     }
 
-    // Track troops independently and keep their markers alive briefly through missed frames.
-    // Position smoothing and velocity prediction make each marker follow troop movement.
+    // Match only the same class. Box overlap is preferred; center distance is a
+    // fallback for fast movement between sampled frames.
+    private fun boxIoU(a: UnitDetectionResult, b: UnitDetectionResult): Float {
+        val iw = (minOf(a.right, b.right) - maxOf(a.left, b.left)).coerceAtLeast(0f)
+        val ih = (minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)).coerceAtLeast(0f)
+        val intersection = iw * ih
+        val areaA = (a.right - a.left).coerceAtLeast(0f) * (a.bottom - a.top).coerceAtLeast(0f)
+        val areaB = (b.right - b.left).coerceAtLeast(0f) * (b.bottom - b.top).coerceAtLeast(0f)
+        val union = areaA + areaB - intersection
+        return if (union <= 0f) 0f else intersection / union
+    }
+
     private fun confirmDetections(raw: List<UnitDetectionResult>, now: Long): List<UnitDetectionResult> {
-        unitTracks.removeAll { now - it.lastSeen > 1100L }
+        // Keep a short grace period only; stale boxes must not trail behind moving troops.
+        unitTracks.removeAll { now - it.lastSeen > 650L }
         val used = mutableSetOf<Int>()
 
         for (d in raw) {
             val matchIndex = unitTracks.indices
                 .filter { index ->
                     val t = unitTracks[index]
-                    val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.7f)
+                    if (index in used || t.name != d.name || now - t.lastSeen > 550L) {
+                        false
+                    } else {
+                        val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.55f)
+                        val predictedX = t.x + t.vx * age
+                        val predictedY = t.y + t.vy * age
+                        val distance = hypot((predictedX - d.x).toDouble(), (predictedY - d.y).toDouble())
+                        val overlap = boxIoU(
+                            UnitDetectionResult(t.name, t.side, t.confidence, t.x, t.y,
+                                t.showMarker, t.left, t.top, t.right, t.bottom),
+                            d
+                        )
+                        overlap >= 0.025f || distance <= 1.65f
+                    }
+                }
+                .maxByOrNull { index ->
+                    val t = unitTracks[index]
+                    val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.55f)
                     val predictedX = t.x + t.vx * age
                     val predictedY = t.y + t.vy * age
                     val distance = hypot((predictedX - d.x).toDouble(), (predictedY - d.y).toDouble())
-                    val movementAllowance = (1.25f + hypot(t.vx.toDouble(), t.vy.toDouble()).toFloat() * age)
-                        .coerceIn(1.25f, 3.0f)
-                    index !in used &&
-                        now - t.lastSeen <= 1000L && distance < movementAllowance &&
-                        (t.name == d.name || distance < 1.10f)
-                }
-                .minByOrNull { index ->
-                    val t = unitTracks[index]
-                    val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.7f)
-                    hypot(
-                        (t.x + t.vx * age - d.x).toDouble(),
-                        (t.y + t.vy * age - d.y).toDouble()
-                    )
+                    val oldBox = UnitDetectionResult(t.name, t.side, t.confidence, t.x, t.y,
+                        t.showMarker, t.left, t.top, t.right, t.bottom)
+                    boxIoU(oldBox, d) * 3f - distance * 0.15f
                 }
 
             if (matchIndex == null) {
                 val track = UnitTrack(
                     name = d.name, side = d.side, x = d.x, y = d.y,
                     vx = 0f, vy = 0f, confidence = d.confidence, hits = 1,
-                    lastSeen = now, showMarker = d.showMarker,
+                    lastSeen = now, showMarker = true,
                     left = d.left, top = d.top, right = d.right, bottom = d.bottom
                 )
-                track.nameScores[d.name] = d.confidence
                 unitTracks.add(track)
                 used.add(unitTracks.lastIndex)
             } else {
                 used.add(matchIndex)
                 val t = unitTracks[matchIndex]
                 val dt = ((now - t.lastSeen).coerceAtLeast(1L) / 1000f).coerceAtLeast(0.05f)
-                val measuredVx = ((d.x - t.x) / dt).coerceIn(-5f, 5f)
-                val measuredVy = ((d.y - t.y) / dt).coerceIn(-5f, 5f)
-                t.vx = t.vx * 0.45f + measuredVx * 0.55f
-                t.vy = t.vy * 0.45f + measuredVy * 0.55f
-                t.x = t.x * 0.18f + d.x * 0.82f
-                t.y = t.y * 0.18f + d.y * 0.82f
-                // Smooth track confidence so movement and one weak frame do not erase accumulated evidence.
-                t.confidence = (t.confidence * 0.75f + d.confidence * 0.25f)
-                    .coerceAtLeast(t.confidence * 0.985f)
-                    .coerceAtMost(0.99f)
-                t.showMarker = d.showMarker
-                t.left = t.left * 0.35f + d.left * 0.65f
-                t.top = t.top * 0.35f + d.top * 0.65f
-                t.right = t.right * 0.35f + d.right * 0.65f
-                t.bottom = t.bottom * 0.35f + d.bottom * 0.65f
-                t.nameScores.keys.toList().forEach { key ->
-                    t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.985f
-                }
-                t.nameScores[d.name] = (t.nameScores[d.name] ?: 0f) + d.confidence
-                val bestName = t.nameScores.maxByOrNull { it.value }
-                val currentScore = t.nameScores[t.name] ?: 0f
-                if (bestName != null && (t.hits <= 2 || bestName.value >= currentScore * 1.55f)) {
-                    t.name = bestName.key
-                }
+                val measuredVx = ((d.x - t.x) / dt).coerceIn(-7f, 7f)
+                val measuredVy = ((d.y - t.y) / dt).coerceIn(-7f, 7f)
+                t.vx = t.vx * 0.25f + measuredVx * 0.75f
+                t.vy = t.vy * 0.25f + measuredVy * 0.75f
+                t.x = t.x * 0.20f + d.x * 0.80f
+                t.y = t.y * 0.20f + d.y * 0.80f
+
+                // Use the newest detector box strongly so the outline follows the troop,
+                // rather than lagging behind it through heavy smoothing.
+                t.left = t.left * 0.15f + d.left * 0.85f
+                t.top = t.top * 0.15f + d.top * 0.85f
+                t.right = t.right * 0.15f + d.right * 0.85f
+                t.bottom = t.bottom * 0.15f + d.bottom * 0.85f
+                t.confidence = maxOf(d.confidence, t.confidence * 0.90f).coerceAtMost(0.99f)
+                t.showMarker = true
                 t.hits++
                 t.lastSeen = now
             }
         }
 
-        return unitTracks.filter {
-            now - it.lastSeen <= 850L && (it.hits >= 2 || it.confidence >= 0.48f)
-        }.map { t ->
-            UnitDetectionResult(
-                name = t.name,
-                side = t.side,
-                confidence = t.confidence,
-                x = (t.x + t.vx * 0.12f).coerceIn(0f, 17.5f),
-                y = (t.y + t.vy * 0.12f).coerceIn(0f, 31.5f),
-                showMarker = t.showMarker,
-                left = t.left, top = t.top, right = t.right, bottom = t.bottom
-            )
-        }
+        return unitTracks
+            .filter { now - it.lastSeen <= 500L && (it.hits >= 2 || it.confidence >= 0.58f) }
+            .map { t ->
+                UnitDetectionResult(
+                    name = t.name,
+                    side = t.side,
+                    confidence = t.confidence,
+                    x = t.x.coerceIn(0f, 17.5f),
+                    y = t.y.coerceIn(0f, 31.5f),
+                    showMarker = t.showMarker,
+                    left = t.left, top = t.top, right = t.right, bottom = t.bottom
+                )
+            }
     }
 
     // Keep opponent card history, but do not publish an elixir estimate until
