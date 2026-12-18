@@ -68,6 +68,7 @@ class OverlayCaptureService : Service() {
         var vx: Float, var vy: Float,
         var confidence: Float, var hits: Int,
         var lastSeen: Long,
+        var showMarker: Boolean,
         val nameScores: MutableMap<String, Float> = mutableMapOf()
     )
     private data class EnemyTrack(val name: String, var x: Float, var y: Float, var lastSeen: Long)
@@ -229,7 +230,7 @@ class OverlayCaptureService : Service() {
                 }
 
             if (matchIndex == null) {
-                val track = UnitTrack(d.name, d.side, d.x, d.y, 0f, 0f, d.confidence, 1, now)
+                val track = UnitTrack(d.name, d.side, d.x, d.y, 0f, 0f, d.confidence, 1, now, d.showMarker)
                 track.nameScores[d.name] = d.confidence
                 unitTracks.add(track)
             } else {
@@ -243,6 +244,7 @@ class OverlayCaptureService : Service() {
                 t.x = t.x * 0.35f + d.x * 0.65f
                 t.y = t.y * 0.35f + d.y * 0.65f
                 t.confidence = d.confidence
+                t.showMarker = d.showMarker
                 t.nameScores.keys.toList().forEach { key ->
                     t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.88f
                 }
@@ -265,7 +267,8 @@ class OverlayCaptureService : Service() {
                 side = t.side,
                 confidence = t.confidence,
                 x = t.x,
-                y = t.y
+                y = t.y,
+                showMarker = t.showMarker
             )
         }
     }
@@ -342,7 +345,7 @@ class OverlayCaptureService : Service() {
 
     private fun showDetections(detections: List<UnitDetectionResult>, imageWidth: Int, imageHeight: Int) {
         mainHandler.post {
-            markersView?.update(detections, imageWidth, imageHeight)
+            markersView?.update(detections.filter { it.showMarker }, imageWidth, imageHeight)
         }
     }
 
