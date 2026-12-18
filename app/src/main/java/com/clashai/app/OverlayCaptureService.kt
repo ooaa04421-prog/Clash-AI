@@ -6,7 +6,10 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -21,11 +24,12 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.ProgressBar
 import java.nio.ByteBuffer
+import kotlin.math.hypot
 
 class OverlayCaptureService : Service() {
     companion object {
@@ -46,38 +50,49 @@ class OverlayCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var windowManager: WindowManager? = null
-    private var overlay: android.view.View? = null
-    private var unitsText: TextView? = null
-    private var statusText: TextView? = null
+    private var overlay: View? = null
+    private var markersOverlay: View? = null
+    private var markersView: UnitMarkersView? = null
     private var elixirText: TextView? = null
-    private var elixirBar: ProgressBar? = null
+    private val segmentViews = mutableListOf<ElixirSegmentView>()
     private var detector: OnnxUnitDetector? = null
-    private data class PendingUnit(val name:String,val side:String,var x:Float,var y:Float,var count:Int,var lastSeen:Long)
-    private data class EnemyTrack(val name:String,var x:Float,var y:Float,var lastSeen:Long)
+
+    private data class PendingUnit(
+        val name: String, val side: String, var x: Float, var y: Float,
+        var count: Int, var lastSeen: Long
+    )
+    private data class EnemyTrack(val name: String, var x: Float, var y: Float, var lastSeen: Long)
     private val pendingUnits = mutableListOf<PendingUnit>()
     private val enemyTracks = mutableListOf<EnemyTrack>()
     private var estimatedElixir = 5f
     private var lastElixirUpdate = 0L
     private val elixirCosts = mapOf(
         "archer" to 3,"archer_queen" to 5,"balloon" to 5,"bandit" to 3,"barbarian" to 5,
-        "barbarian_hut" to 6,"bat" to 2,"battle_healer" to 4,"battle_ram" to 4,"bomb_tower" to 4,
-        "bomber" to 2,"bowler" to 5,"cannon" to 3,"cannon_cart" to 5,"dark_prince" to 4,
-        "dart_goblin" to 3,"electro_dragon" to 5,"electro_giant" to 7,"electro_spirit" to 1,
-        "electro_wizard" to 4,"elite_barbarian" to 6,"elixir_collector" to 6,"elixir_golem_large" to 3,
-        "executioner" to 5,"fire_spirit" to 1,"firecracker" to 3,"fisherman" to 3,"flying_machine" to 4,
-        "furnace" to 4,"giant" to 5,"giant_skeleton" to 6,"goblin" to 2,"goblin_cage" to 4,
-        "goblin_drill" to 4,"goblin_hut" to 4,"golden_knight" to 4,"golem" to 8,"guard" to 3,
-        "heal_spirit" to 1,"hog_rider" to 4,"hunter" to 4,"ice_golem" to 2,"ice_spirit" to 1,
-        "ice_wizard" to 3,"inferno_dragon" to 4,"inferno_tower" to 5,"knight" to 3,"lava_hound" to 7,
-        "lumberjack" to 4,"magic_archer" to 4,"mega_knight" to 7,"mega_minion" to 3,"mighty_miner" to 4,
-        "miner" to 3,"minion" to 3,"minipekka" to 4,"monk" to 5,"mortar" to 4,"mother_witch" to 4,
-        "musketeer" to 4,"night_witch" to 4,"pekka" to 7,"phoenix_large" to 4,"prince" to 5,
-        "princess" to 3,"ram_rider" to 5,"royal_ghost" to 3,"royal_giant" to 6,"royal_hog" to 5,
-        "royal_recruit" to 7,"skeleton" to 1,"skeleton_dragon" to 4,"skeleton_king" to 4,"sparky" to 6,
-        "spear_goblin" to 2,"tesla" to 4,"tombstone" to 3,"valkyrie" to 4,"wall_breaker" to 2,
-        "witch" to 5,"wizard" to 5,"x_bow" to 6,"zappy" to 4,"goblin_demolisher" to 4,
-        "goblin_giant" to 6,"goblin_machine" to 5,"skeleton_barrel" to 3,"suspicious_bush" to 2
+        "bat" to 2,"battle_healer" to 4,"battle_ram" to 4,"bomber" to 2,"bowler" to 5,
+        "brawler" to 4,"cannon_cart" to 5,"dark_prince" to 4,"dart_goblin" to 3,
+        "electro_dragon" to 5,"electro_giant" to 7,"electro_spirit" to 1,"electro_wizard" to 4,
+        "elite_barbarian" to 6,"elixir_golem_large" to 3,"elixir_golem_medium" to 3,
+        "elixir_golem_small" to 3,"executioner" to 5,"fire_spirit" to 1,"firecracker" to 3,
+        "fisherman" to 4,"flying_machine" to 4,"giant" to 5,"giant_skeleton" to 6,
+        "goblin" to 2,"golden_knight" to 4,"golem" to 8,"golemite" to 2,"guard" to 3,
+        "heal_spirit" to 1,"hog" to 4,"hog_rider" to 4,"baby_dragon" to 4,"hunter" to 4,
+        "ice_golem" to 2,"ice_spirit" to 1,"ice_wizard" to 3,"inferno_dragon" to 4,
+        "knight" to 3,"lava_hound" to 7,"lava_pup" to 1,"little_prince" to 3,
+        "lumberjack" to 4,"magic_archer" to 4,"mega_knight" to 7,"mega_minion" to 3,
+        "mighty_miner" to 4,"miner" to 3,"minion" to 3,"minipekka" to 4,"monk" to 5,
+        "mother_witch" to 4,"musketeer" to 4,"night_witch" to 4,"pekka" to 7,
+        "phoenix_large" to 4,"phoenix_small" to 4,"prince" to 5,"princess" to 3,
+        "ram_rider" to 5,"rascal_boy" to 3,"rascal_girl" to 3,"royal_ghost" to 3,
+        "royal_giant" to 6,"royal_guardian" to 3,"royal_hog" to 5,"royal_recruit" to 7,
+        "skeleton" to 1,"skeleton_dragon" to 4,"skeleton_king" to 4,"sparky" to 6,
+        "spear_goblin" to 2,"valkyrie" to 4,"wall_breaker" to 2,"witch" to 5,
+        "wizard" to 5,"zappy" to 4,"berserker" to 2,"boss_bandit" to 6,
+        "goblin_demolisher" to 4,"goblin_giant" to 6,"goblin_machine" to 5,
+        "goblinstein" to 5,"goblinstein_doctor" to 2,"rune_giant" to 5,
+        "skeleton_barrel" to 3,"spirit_empress" to 6,"spirit_empress_mounted" to 6,
+        "suspicious_bush" to 2
     )
+
     private var analysisThread: HandlerThread? = null
     private var analysisHandler: Handler? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -90,13 +105,11 @@ class OverlayCaptureService : Service() {
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(
-                NOTIFICATION_ID,
-                notification,
+                NOTIFICATION_ID, notification,
                 android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
             )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        } else startForeground(NOTIFICATION_ID, notification)
+
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         val resultData = intent?.getParcelableExtra<Intent>(EXTRA_RESULT_DATA)
         if (resultCode != 0 && resultData != null) startCapture(resultCode, resultData)
@@ -133,11 +146,10 @@ class OverlayCaptureService : Service() {
                 }
                 lastInferenceAt = now
                 try {
-                    val plane = image.planes[0]
                     val raw = detector?.detect(makeModelInput(image)).orEmpty()
                     val detections = confirmDetections(raw, now)
                     updateElixirEstimate(detections, now)
-                    showDetections(detections, image.width, image.height, plane.rowStride, plane.pixelStride)
+                    showDetections(detections, image.width, image.height)
                 } catch (e: Exception) {
                     showAnalysisError(e.message ?: "تعذر تحليل الصورة")
                 } finally {
@@ -150,15 +162,13 @@ class OverlayCaptureService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 imageReader?.surface, null, analysisHandler
             )
-            showOverlay()
-            updateStatus("محرك كشف الجنود يعمل")
+            showOverlay(width, height)
         } catch (e: Exception) {
             showAnalysisError(e.message ?: "تعذر تشغيل محرك الكشف")
             stopSelf()
         }
     }
 
-    // Same 368x652 screen view and 352x480 arena crop used by the PBatch model.
     private fun makeModelInput(image: Image): ByteArray {
         val plane = image.planes[0]
         val buffer: ByteBuffer = plane.buffer
@@ -181,18 +191,38 @@ class OverlayCaptureService : Service() {
         return output
     }
 
+    // Match each detection to a different pending track, so same-name troops remain separate.
     private fun confirmDetections(raw: List<UnitDetectionResult>, now: Long): List<UnitDetectionResult> {
         pendingUnits.removeAll { now - it.lastSeen > 1400L }
+        val used = mutableSetOf<Int>()
         val confirmed = mutableListOf<UnitDetectionResult>()
         for (d in raw) {
-            val p = pendingUnits.firstOrNull {
-                it.name == d.name && it.side == d.side &&
-                kotlin.math.hypot((it.x-d.x).toDouble(),(it.y-d.y).toDouble()) < 1.8 &&
-                now-it.lastSeen <= 1000L
-            }
-            if (p == null) pendingUnits.add(PendingUnit(d.name,d.side,d.x,d.y,1,now))
-            else {
-                p.x=d.x; p.y=d.y; p.count++; p.lastSeen=now
+            val matchIndex = pendingUnits.indices
+                .filter { index ->
+                    index !in used &&
+                    pendingUnits[index].name == d.name &&
+                    pendingUnits[index].side == d.side &&
+                    now - pendingUnits[index].lastSeen <= 1000L &&
+                    hypot(
+                        (pendingUnits[index].x - d.x).toDouble(),
+                        (pendingUnits[index].y - d.y).toDouble()
+                    ) < 1.25
+                }
+                .minByOrNull { index ->
+                    hypot(
+                        (pendingUnits[index].x - d.x).toDouble(),
+                        (pendingUnits[index].y - d.y).toDouble()
+                    )
+                }
+            if (matchIndex == null) {
+                pendingUnits.add(PendingUnit(d.name, d.side, d.x, d.y, 1, now))
+            } else {
+                used.add(matchIndex)
+                val p = pendingUnits[matchIndex]
+                p.x = d.x
+                p.y = d.y
+                p.count++
+                p.lastSeen = now
                 if (p.count >= 2) confirmed.add(d)
             }
         }
@@ -201,103 +231,95 @@ class OverlayCaptureService : Service() {
 
     private fun updateElixirEstimate(detections: List<UnitDetectionResult>, now: Long) {
         if (lastElixirUpdate == 0L) lastElixirUpdate = now
-        val elapsed = (now-lastElixirUpdate).coerceAtLeast(0L)/1000f
-        estimatedElixir = (estimatedElixir + elapsed/2.8f).coerceAtMost(10f)
+        val elapsed = (now - lastElixirUpdate).coerceAtLeast(0L) / 1000f
+        estimatedElixir = (estimatedElixir + elapsed / 2.8f).coerceAtMost(10f)
         lastElixirUpdate = now
-        enemyTracks.removeAll { now-it.lastSeen > 3500L }
+        enemyTracks.removeAll { now - it.lastSeen > 3500L }
         for (d in detections.filter { it.side == "enemy" }) {
             val p = enemyTracks.firstOrNull {
-                it.name == d.name && kotlin.math.hypot((it.x-d.x).toDouble(),(it.y-d.y).toDouble()) < 2.4
+                it.name == d.name &&
+                    hypot((it.x - d.x).toDouble(), (it.y - d.y).toDouble()) < 2.4
             }
             if (p == null) {
-                elixirCosts[d.name]?.let { estimatedElixir = (estimatedElixir-it).coerceAtLeast(0f) }
-                enemyTracks.add(EnemyTrack(d.name,d.x,d.y,now))
-            } else { p.x=d.x; p.y=d.y; p.lastSeen=now }
+                elixirCosts[d.name]?.let { estimatedElixir = (estimatedElixir - it).coerceAtLeast(0f) }
+                enemyTracks.add(EnemyTrack(d.name, d.x, d.y, now))
+            } else {
+                p.x = d.x
+                p.y = d.y
+                p.lastSeen = now
+            }
         }
-        val shown = estimatedElixir.coerceIn(0f,10f)
+        val shown = estimatedElixir.coerceIn(0f, 10f)
         mainHandler.post {
-            elixirText?.text = "إكسير الخصم التقديري: " + "%.1f".format(shown) + " / 10"
-            elixirBar?.progress = (shown*10).toInt()
+            elixirText?.text = "إكسير الخصم • تقديري: " + "%.1f".format(shown) + " / 10"
+            segmentViews.forEachIndexed { index, segment ->
+                segment.fraction = (shown - index).coerceIn(0f, 1f)
+            }
         }
     }
 
-    private fun showDetections(
-        detections: List<UnitDetectionResult>,
-        imageWidth: Int,
-        imageHeight: Int,
-        rowStride: Int,
-        pixelStride: Int
-    ) {
-        val sorted = detections.sortedByDescending { it.confidence }
-        val visible = sorted.take(3)
-        val lines = visible.map {
-            val side = if (it.side == "ally") "صديق" else "خصم"
-            val name = it.name.replace('_', ' ')
-            "$side: $name  ${"%.0f".format(it.confidence * 100)}%"
-        }.toMutableList()
-        if (sorted.size > visible.size) lines.add("و ${sorted.size - visible.size} آخرين...")
-        val text = if (lines.isEmpty()) "لا توجد وحدات مؤكدة" else lines.joinToString("\\n")
+    private fun showDetections(detections: List<UnitDetectionResult>, imageWidth: Int, imageHeight: Int) {
         mainHandler.post {
-            unitsText?.text = text
-            statusText?.text = "الصورة: ${imageWidth}×${imageHeight} • row=${rowStride} • pixel=${pixelStride} • رصد=${detections.size}"
+            markersView?.update(detections, imageWidth, imageHeight)
         }
     }
 
     private fun showAnalysisError(message: String) {
-        mainHandler.post { statusText?.text = "خطأ في التحليل: $message" }
+        mainHandler.post { elixirText?.text = "خطأ في التحليل: $message" }
     }
 
-    private fun updateStatus(message: String) {
-        mainHandler.post { statusText?.text = message }
-    }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun showOverlay() {
+    private fun showOverlay(screenWidth: Int, screenHeight: Int) {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        // Transparent, non-touchable layer: one independently drawn marker for every troop.
+        val markerLayer = UnitMarkersView(this)
+        val markerParams = WindowManager.LayoutParams(
+            screenWidth, screenHeight,
+            if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        windowManager?.addView(markerLayer, markerParams)
+        markersOverlay = markerLayer
+        markersView = markerLayer
+
+        // Compact standalone elixir panel. No troop list or debug text in this panel.
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(12, 5, 12, 5)
-            setBackgroundColor(0xEE17231F.toInt())
-        }
-        val title = TextView(this).apply {
-            text = "إكسير الخصم التقديري (تجريبي)"
-            textSize = 10f
-            setTextColor(0xFFFFFFFF.toInt())
-        }
-        val heading = TextView(this).apply {
-            text = "الجنود المكتشفة:"
-            textSize = 11f
-            setPadding(0, 3, 0, 1)
-            setTextColor(0xFFB8D7C8.toInt())
-        }
-        unitsText = TextView(this).apply {
-            text = "جارٍ تحليل ساحة المعركة..."
-            textSize = 13f
-            setTextColor(0xFFFFFFFF.toInt())
-        }
-        statusText = TextView(this).apply {
-            text = "تهيئة محرك الكشف..."
-            textSize = 8f
-            setPadding(0, 3, 0, 0)
-            setTextColor(0xFFB8D7C8.toInt())
+            gravity = Gravity.CENTER
+            setPadding(dp(9), dp(6), dp(9), dp(7))
+            setBackgroundColor(0xD91A1428.toInt())
         }
         elixirText = TextView(this).apply {
-            text = "إكسير الخصم التقديري: بانتظار الرصد"
-            textSize = 12f
-            setPadding(0,2,0,1)
+            text = "إكسير الخصم • تقديري: بانتظار الرصد"
+            textSize = 11f
             setTextColor(0xFFFFD36A.toInt())
+            gravity = Gravity.CENTER
         }
-        elixirBar = ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply {
-            max=100; progress=50; setPadding(0,0,0,4)
+        val segments = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, 0)
         }
-        root.addView(title)
+        segmentViews.clear()
+        repeat(10) {
+            val segment = ElixirSegmentView(this)
+            segmentViews.add(segment)
+            val params = LinearLayout.LayoutParams(dp(13), dp(8))
+            if (it > 0) params.leftMargin = dp(2)
+            segments.addView(segment, params)
+        }
         root.addView(elixirText)
-        root.addView(elixirBar)
-        root.addView(heading)
-        root.addView(unitsText)
-        root.addView(statusText)
+        root.addView(segments)
 
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
+        val panelParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
@@ -307,14 +329,10 @@ class OverlayCaptureService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 24
+            y = dp(38)
         }
-        try {
-            windowManager?.addView(root, params)
-            overlay = root
-        } catch (_: Exception) {
-            stopSelf()
-        }
+        windowManager?.addView(root, panelParams)
+        overlay = root
     }
 
     private fun createNotificationChannel() {
@@ -341,10 +359,111 @@ class OverlayCaptureService : Service() {
         imageReader?.setOnImageAvailableListener(null, null)
         analysisThread?.quitSafely()
         try { overlay?.let { windowManager?.removeView(it) } } catch (_: Exception) {}
+        try { markersOverlay?.let { windowManager?.removeView(it) } } catch (_: Exception) {}
         virtualDisplay?.release()
         imageReader?.close()
         projection?.stop()
         detector?.close()
         super.onDestroy()
+    }
+}
+
+private class ElixirSegmentView(context: Context) : View(context) {
+    var fraction: Float = 0f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            invalidate()
+        }
+    private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF392D50.toInt() }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB64CFF.toInt() }
+    private val rect = RectF()
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val radius = height / 2f
+        rect.set(0f, 0f, width.toFloat(), height.toFloat())
+        canvas.drawRoundRect(rect, radius, radius, backgroundPaint)
+        if (fraction > 0f) {
+            rect.set(0f, 0f, width * fraction, height.toFloat())
+            canvas.drawRoundRect(rect, radius, radius, fillPaint)
+        }
+    }
+}
+
+private class UnitMarkersView(context: Context) : View(context) {
+    companion object {
+        private const val BASE_WIDTH = 368f
+        private const val BASE_HEIGHT = 652f
+        private const val LEFT = 8f
+        private const val TOP = 33f
+        private const val CROP_W = 352f
+        private const val CROP_H = 480f
+        private const val COLS = 18f
+        private const val ROWS = 32f
+    }
+
+    @Volatile private var detections: List<UnitDetectionResult> = emptyList()
+    @Volatile private var capturedWidth = 1
+    @Volatile private var capturedHeight = 1
+
+    private val enemyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFF3434.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 3.5f
+    }
+    private val allyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF38E878.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 3.5f
+    }
+    private val enemyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFF5555.toInt()
+        textSize = 27f
+        style = Paint.Style.FILL
+        setShadowLayer(4f, 1f, 1f, 0xFF000000.toInt())
+    }
+    private val allyText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF55FF91.toInt()
+        textSize = 27f
+        style = Paint.Style.FILL
+        setShadowLayer(4f, 1f, 1f, 0xFF000000.toInt())
+    }
+    private val rect = RectF()
+
+    fun update(items: List<UnitDetectionResult>, width: Int, height: Int) {
+        detections = items.toList()
+        capturedWidth = width.coerceAtLeast(1)
+        capturedHeight = height.coerceAtLeast(1)
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val sx = capturedWidth / BASE_WIDTH
+        val sy = capturedHeight / BASE_HEIGHT
+        val tileW = (CROP_W / COLS) * sx
+        val tileH = (CROP_H / ROWS) * sy
+
+        for (unit in detections) {
+            val centerX = (LEFT + (unit.x + 0.5f) / COLS * CROP_W) * sx
+            val footY = (TOP + (ROWS - 0.5f - unit.y) / ROWS * CROP_H) * sy
+            val boxW = tileW * 1.45f
+            val boxH = tileH * 1.45f
+            rect.set(
+                (centerX - boxW / 2f).coerceAtLeast(1f),
+                (footY - boxH).coerceAtLeast(1f),
+                (centerX + boxW / 2f).coerceAtMost(width - 1f),
+                (footY).coerceAtMost(height - 1f)
+            )
+            val isEnemy = unit.side == "enemy"
+            canvas.drawRoundRect(rect, 8f, 8f, if (isEnemy) enemyPaint else allyPaint)
+            val label = unit.name.replace('_', ' ') + " " + "%.0f".format(unit.confidence * 100) + "%"
+            canvas.drawText(
+                label,
+                rect.left,
+                (rect.top - 7f).coerceAtLeast(28f),
+                if (isEnemy) enemyText else allyText
+            )
+        }
     }
 }
