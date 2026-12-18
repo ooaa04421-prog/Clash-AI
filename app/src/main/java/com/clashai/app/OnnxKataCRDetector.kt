@@ -27,10 +27,17 @@ internal class OnnxKataCRDetector(assets: AssetManager) : AutoCloseable {
         private const val NMS_IOU = 0.55f
         private const val MAX_DETECTIONS = 60
 
-        private const val CROP_LEFT = 0.025f
-        private const val CROP_RIGHT = 0.975f
-        private const val CROP_TOP = 0.115f
-        private const val CROP_BOTTOM = 0.842f
+        // KataCR's training crop: part2_2.22 from the source dataset.
+        private const val CROP_LEFT = 0.020f
+        private const val CROP_RIGHT = 0.980f
+        private const val CROP_TOP = 0.070f
+        private const val CROP_BOTTOM = 0.760f
+
+        // Convert boxes back to the app's existing arena coordinate system.
+        private const val APP_CROP_LEFT = 0.025f
+        private const val APP_CROP_WIDTH = 0.950f
+        private const val APP_CROP_TOP = 0.115f
+        private const val APP_CROP_HEIGHT = 0.727f
 
         private val SPELLS = setOf(
             "arrows", "barbarian-barrel", "clone", "earthquake", "fireball",
@@ -194,13 +201,29 @@ internal class OnnxKataCRDetector(assets: AssetManager) : AutoCloseable {
                 if (!cx.isFinite() || !cy.isFinite() || !bw.isFinite() || !bh.isFinite() ||
                     !belong.isFinite() || bw <= 0f || bh <= 0f) continue
 
-                val x = (cx - geometry.padLeft) / geometry.resizedWidth
-                val y = (cy - geometry.padTop) / geometry.resizedHeight
-                if (x !in 0f..1f || y !in 0f..1f) continue
-                val l = ((cx - bw / 2f - geometry.padLeft) / geometry.resizedWidth).coerceIn(0f, 1f)
-                val t = ((cy - bh / 2f - geometry.padTop) / geometry.resizedHeight).coerceIn(0f, 1f)
-                val r = ((cx + bw / 2f - geometry.padLeft) / geometry.resizedWidth).coerceIn(0f, 1f)
-                val b = ((cy + bh / 2f - geometry.padTop) / geometry.resizedHeight).coerceIn(0f, 1f)
+                val modelX = (cx - geometry.padLeft) / geometry.resizedWidth
+                val modelY = (cy - geometry.padTop) / geometry.resizedHeight
+                if (modelX !in 0f..1f || modelY !in 0f..1f) continue
+                val modelL = ((cx - bw / 2f - geometry.padLeft) / geometry.resizedWidth).coerceIn(0f, 1f)
+                val modelT = ((cy - bh / 2f - geometry.padTop) / geometry.resizedHeight).coerceIn(0f, 1f)
+                val modelR = ((cx + bw / 2f - geometry.padLeft) / geometry.resizedWidth).coerceIn(0f, 1f)
+                val modelB = ((cy + bh / 2f - geometry.padTop) / geometry.resizedHeight).coerceIn(0f, 1f)
+                if (modelR <= modelL || modelB <= modelT) continue
+
+                // Translate KataCR's original dataset crop into the coordinate crop
+                // already used by the overlay and tracker, preserving exact screen boxes.
+                val x = ((CROP_LEFT + modelX * (CROP_RIGHT - CROP_LEFT) - APP_CROP_LEFT) /
+                    APP_CROP_WIDTH).coerceIn(0f, 1f)
+                val y = ((CROP_TOP + modelY * (CROP_BOTTOM - CROP_TOP) - APP_CROP_TOP) /
+                    APP_CROP_HEIGHT).coerceIn(0f, 1f)
+                val l = ((CROP_LEFT + modelL * (CROP_RIGHT - CROP_LEFT) - APP_CROP_LEFT) /
+                    APP_CROP_WIDTH).coerceIn(0f, 1f)
+                val t = ((CROP_TOP + modelT * (CROP_BOTTOM - CROP_TOP) - APP_CROP_TOP) /
+                    APP_CROP_HEIGHT).coerceIn(0f, 1f)
+                val r = ((CROP_LEFT + modelR * (CROP_RIGHT - CROP_LEFT) - APP_CROP_LEFT) /
+                    APP_CROP_WIDTH).coerceIn(0f, 1f)
+                val b = ((CROP_TOP + modelB * (CROP_BOTTOM - CROP_TOP) - APP_CROP_TOP) /
+                    APP_CROP_HEIGHT).coerceIn(0f, 1f)
                 if (r <= l || b <= t) continue
 
                 val category = when {
