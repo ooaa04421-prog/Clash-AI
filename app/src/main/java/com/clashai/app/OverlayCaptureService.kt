@@ -73,7 +73,7 @@ class OverlayCaptureService : Service() {
         var showMarker: Boolean,
         val nameScores: MutableMap<String, Float> = mutableMapOf()
     )
-    private data class EnemyTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long, var hits: Int = 1, var maxConfidence: Float = 0f, var charged: Boolean = false)
+    private data class EnemyTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long, var hits: Int = 1, var maxConfidence: Float = 0f, var charged: Boolean = false, val nameScores: MutableMap<String, Float> = mutableMapOf())
     private val unitTracks = mutableListOf<UnitTrack>()
     private val enemyTracks = mutableListOf<EnemyTrack>()
     private var estimatedElixir = 5f
@@ -287,15 +287,18 @@ class OverlayCaptureService : Service() {
     private fun updateOpponentCards(detections: List<UnitDetectionResult>, now: Long) {
         enemyTracks.removeAll { now - it.lastSeen > 3500L }
         for (d in detections.filter { it.side == "enemy" }) {
+            // Match by both time and position. A nearby label disagreement is treated as
+            // uncertain identity evidence, not as a brand-new card deployment.
             val track = enemyTracks.firstOrNull {
                 val distance = hypot((it.x - d.x).toDouble(), (it.y - d.y).toDouble())
-                it.name == d.name && distance < 2.4
+                distance < if (it.name == d.name) 2.4 else 1.05
             }
             if (track == null) {
                 val created = EnemyTrack(
                     d.name, d.x, d.y, now,
                     maxConfidence = d.confidence
                 )
+                created.nameScores[d.name] = d.confidence
                 enemyTracks.add(created)
                 if (d.confidence >= 0.75f) {
                     created.charged = true
@@ -307,6 +310,18 @@ class OverlayCaptureService : Service() {
                 track.lastSeen = now
                 track.hits++
                 track.maxConfidence = maxOf(track.maxConfidence, d.confidence)
+                track.nameScores.keys.toList().forEach { key ->
+                    track.nameScores[key] = (track.nameScores[key] ?: 0f) * 0.985f
+                }
+                track.nameScores[d.name] = (track.nameScores[d.name] ?: 0f) + d.confidence
+
+                val bestName = track.nameScores.maxByOrNull { it.value }
+                val currentScore = track.nameScores[track.name] ?: 0f
+                if (bestName != null && bestName.key != track.name &&
+                    track.hits >= 3 && bestName.value >= currentScore * 1.7f) {
+                    track.name = bestName.key
+                }
+
                 if (!track.charged && (track.hits >= 2 || track.maxConfidence >= 0.75f)) {
                     track.charged = true
                     recordEnemyCard(track.name)
