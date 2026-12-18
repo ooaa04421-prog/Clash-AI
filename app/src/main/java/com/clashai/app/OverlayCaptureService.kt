@@ -228,74 +228,76 @@ class OverlayCaptureService : Service() {
         arena: List<ArenaDetection>,
         image: Image
     ): List<UnitDetectionResult> {
-        val unitModel = unitDetector ?: return emptyList()
-        val unitCandidates = unitModel.detect(makeModelInput(image))
-            .filter { it.showMarker && it.confidence >= 0.40f }
-            .sortedByDescending { it.confidence }
+        // YOLO is the primary detector. The tile model is an optional verifier,
+        // never a hard gate: a coordinate or label mismatch must not erase every troop.
         val yoloCandidates = arena.filter { it.category == "troop" }
-        val usedYolo = mutableSetOf<Int>()
-        val verified = ArrayList<UnitDetectionResult>()
+        if (yoloCandidates.isEmpty()) return emptyList()
 
-        for (unit in unitCandidates) {
-            // Convert the tile model's 18x32 footpoint into screen coordinates,
-            // then into the exact arena coordinate system used by YOLO.
-            val screenX = (CROP_LEFT + ((unit.x + 0.5f) / 18f) * CROP_WIDTH) / MODEL_SCREEN_WIDTH
-            val screenY = (CROP_TOP + ((31.5f - unit.y) / 32f) * CROP_HEIGHT) / MODEL_SCREEN_HEIGHT
-            val arenaX = (screenX - 0.025f) / 0.95f
-            val arenaY = (screenY - 0.115f) / 0.727f
-            if (arenaX !in 0f..1f || arenaY !in 0f..1f) continue
+        // If the tile model fails on this frame, continue with YOLO detections.
+        val unitCandidates = try {
+            unitDetector?.detect(makeModelInput(image))
+                ?.filter { it.showMarker && it.confidence >= 0.40f }
+                .orEmpty()
+        } catch (_: Exception) {
+            emptyList()
+        }
 
-            val unitGridX = arenaX * 18f - 0.5f
-            val unitGridY = 31.5f - arenaY * 32f
-            val unitName = canonicalUnitName(unit.name)
-            val matchIndex = yoloCandidates.indices
+        val usedUnits = mutableSetOf<Int>()
+        return yoloCandidates.map { yolo ->
+            val side = if (yolo.arenaY <= 0.5f) "enemy" else "ally"
+            val yoloName = canonicalUnitName(yolo.name.removeSuffix("_evolution"))
+            val yoloGridX = yolo.arenaX * 18f - 0.5f
+            val yoloGridY = 31.5f - yolo.arenaY * 32f
+
+            val matchingUnit = unitCandidates.indices
                 .filter { index ->
-                    if (index in usedYolo) return@filter false
-                    val yolo = yoloCandidates[index]
-                    val yoloSide = if (yolo.arenaY <= 0.5f) "enemy" else "ally"
-                    if (yoloSide != unit.side) return@filter false
-                    val yoloName = canonicalUnitName(yolo.name.removeSuffix("_evolution"))
-                    if (yoloName != unitName) return@filter false
-
-                    // Compare footpoints, not box centers. The tile model's fixed 352x480
-                    // crop starts higher than the YOLO arena crop, so allow the
-                    // corresponding vertical-grid offset while still requiring
-                    // the same class and side.
-                    val boxFootX = ((yolo.left + yolo.right) * 0.5f) * 18f - 0.5f
-                    val boxFootY = 31.5f - yolo.bottom * 32f
-                    hypot((boxFootX - unitGridX).toDouble(), (boxFootY - unitGridY).toDouble()) <= 3.75
+                    if (index in usedUnits) return@filter false
+                    val unit = unitCandidates[index]
+                    if (unit.side != side || canonicalUnitName(unit.name) != yoloName) {
+                        return@filter false
+                    }
+                    val screenX = (CROP_LEFT + ((unit.x + 0.5f) / 18f) * CROP_WIDTH) / MODEL_SCREEN_WIDTH
+                    val screenY = (CROP_TOP + ((31.5f - unit.y) / 32f) * CROP_HEIGHT) / MODEL_SCREEN_HEIGHT
+                    val arenaX = (screenX - 0.025f) / 0.95f
+                    val arenaY = (screenY - 0.115f) / 0.727f
+                    if (arenaX !in 0f..1f || arenaY !in 0f..1f) return@filter false
+                    val tileX = arenaX * 18f - 0.5f
+                    val tileY = 31.5f - arenaY * 32f
+                    hypot((tileX - yoloGridX).toDouble(), (tileY - yoloGridY).toDouble()) <= 3.75
                 }
                 .minByOrNull { index ->
-                    val yolo = yoloCandidates[index]
-                    val boxFootX = ((yolo.left + yolo.right) * 0.5f) * 18f - 0.5f
-                    val boxFootY = 31.5f - yolo.bottom * 32f
-                    hypot((boxFootX - unitGridX).toDouble(), (boxFootY - unitGridY).toDouble())
-                } ?: continue
+                    val unit = unitCandidates[index]
+                    val screenX = (CROP_LEFT + ((unit.x + 0.5f) / 18f) * CROP_WIDTH) / MODEL_SCREEN_WIDTH
+                    val screenY = (CROP_TOP + ((31.5f - unit.y) / 32f) * CROP_HEIGHT) / MODEL_SCREEN_HEIGHT
+                    val tileX = ((screenX - 0.025f) / 0.95f) * 18f - 0.5f
+                    val tileY = 31.5f - ((screenY - 0.115f) / 0.727f) * 32f
+                    hypot((tileX - yoloGridX).toDouble(), (tileY - yoloGridY).toDouble())
+                }
 
-            usedYolo.add(matchIndex)
-            val yolo = yoloCandidates[matchIndex]
-            // Evolution labels are retained only when YOLO is strongly confident;
-            // the tile model confirms the base troop, not its evolution state.
+            val tile = matchingUnit?.let { index ->
+                usedUnits.add(index)
+                unitCandidates[index]
+            }
+            // Keep YOLO's actual class and box. A tile match can reinforce confidence,
+            // but lack of a match never suppresses a visible YOLO troop.
             val finalName = if (
                 yolo.name.endsWith("_evolution") && yolo.confidence >= 0.70f
-            ) yolo.name else unitName
+            ) yolo.name else yoloName
 
-            verified.add(
-                UnitDetectionResult(
-                    name = finalName,
-                    side = unit.side,
-                    confidence = minOf(unit.confidence, yolo.confidence),
-                    x = yolo.arenaX * 18f - 0.5f,
-                    y = 31.5f - yolo.arenaY * 32f,
-                    showMarker = true,
-                    left = yolo.left,
-                    top = yolo.top,
-                    right = yolo.right,
-                    bottom = yolo.bottom
-                )
+            UnitDetectionResult(
+                name = finalName,
+                side = side,
+                confidence = if (tile != null) maxOf(yolo.confidence, tile.confidence)
+                    else yolo.confidence,
+                x = yoloGridX,
+                y = yoloGridY,
+                showMarker = true,
+                left = yolo.left,
+                top = yolo.top,
+                right = yolo.right,
+                bottom = yolo.bottom
             )
         }
-        return verified
     }
 
     // Match only the same class. Box overlap is preferred; center distance is a
