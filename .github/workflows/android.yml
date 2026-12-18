@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - clash-bot-engine
+      - clash-ai-next
 
 jobs:
   build:
