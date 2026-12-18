@@ -41,10 +41,10 @@ class OverlayCaptureService : Service() {
         private const val NOTIFICATION_ID = 73
         private const val MODEL_SCREEN_WIDTH = 368
         private const val MODEL_SCREEN_HEIGHT = 652
-        private const val CROP_LEFT = 8
+        private const val CROP_LEFT = 0
         private const val CROP_TOP = 33
-        private const val CROP_WIDTH = 352
-        private const val CROP_HEIGHT = 480
+        private const val CROP_WIDTH = 368
+        private const val CROP_HEIGHT = 489
         private const val INFERENCE_INTERVAL_MS = 180L
     }
 
@@ -537,10 +537,10 @@ private class UnitMarkersView(context: Context) : View(context) {
     companion object {
         private const val BASE_WIDTH = 368f
         private const val BASE_HEIGHT = 652f
-        private const val LEFT = 8f
+        private const val LEFT = 0f
         private const val TOP = 33f
-        private const val CROP_W = 352f
-        private const val CROP_H = 480f
+        private const val CROP_W = 368f
+        private const val CROP_H = 489f
         private const val COLS = 18f
         private const val ROWS = 32f
     }
