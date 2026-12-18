@@ -66,8 +66,8 @@ internal class OnnxSpellDetector(assets: AssetManager) : AutoCloseable {
     )
 
     private val environment = OrtEnvironment.getEnvironment()
-    private val labels = assets.open("card_labels.txt").bufferedReader(Charsets.UTF_8).useLines {
-        it.map(String::trim).filter(String::isNotEmpty).toList()
+    private val labels = assets.open("card_labels.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
+        lines.map { it.trim() }.filter { it.isNotEmpty() }.toList()
     }
     private val spellIndices = labels.indices.filter { labels[it] in SPELL_CARDS }
     private val session: OrtSession
