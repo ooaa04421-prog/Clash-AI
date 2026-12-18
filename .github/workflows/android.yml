@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - clash-bot-engine
 
 jobs:
   build:
