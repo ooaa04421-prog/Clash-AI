@@ -85,10 +85,24 @@ jobs:
               with labels_file.open() as f:
                   label_data = yaml.safe_load(f)
               raw_names = label_data["names"]
-              labels = [raw_names[i] for i in range(len(raw_names))]
+              all_names = [raw_names[i] for i in range(len(raw_names))]
+              if len(all_names) != 85 or all_names[-1] != "padding_belong":
+                  raise RuntimeError(f"{name}: unexpected KataCR class/belong layout: {all_names[-3:]}")
+              # KataCR's custom head is [xywh, 84 class scores, belong].
+              # The final YAML entry names the belong channel; it is NOT a class.
+              labels = all_names[:-1]
+              output_shape = outputs[0]["shape"]
+              if output_shape != [1, 89, 10584]:
+                  raise RuntimeError(f"{name}: unexpected ONNX output shape {output_shape}")
+              if 4 + len(labels) + 1 != output_shape[1]:
+                  raise RuntimeError(f"{name}: class/belong channel count mismatch")
               (output / f"{name}_labels.json").write_text(json.dumps(labels, indent=2))
               report[name] = {
                   "labels": labels,
+                  "class_count": len(labels),
+                  "ignored_padding_classes": [i for i, label in enumerate(labels) if label.startswith("padding_")],
+                  "belong_channel": 4 + len(labels),
+                  "belong_threshold": 0.5,
                   "weight": str(weight),
                   "onnx_bytes": target.stat().st_size,
                   "inputs": inputs,
