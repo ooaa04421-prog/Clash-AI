@@ -1,4 +1,3 @@
-
 name: Build Clash AI APK
 
 on:
@@ -28,10 +27,13 @@ jobs:
           PROJECT_DIR=$(find project -name settings.gradle -o -name settings.gradle.kts | head -1 | xargs dirname)
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
 
-      - name: Apply source overrides
+      - name: Apply Clash AI engine source
         run: |
-          mkdir -p "$PROJECT_DIR/app/src/main/java/com/clashai/app"
-          cp overrides/app/src/main/java/com/clashai/app/OverlayCaptureService.kt "$PROJECT_DIR/app/src/main/java/com/clashai/app/OverlayCaptureService.kt"
+          mkdir -p "$PROJECT_DIR/app/src/main"
+          cp -R app/src/main/. "$PROJECT_DIR/app/src/main/"
+          cp app/build.gradle "$PROJECT_DIR/app/build.gradle"
+          echo "Applied repository app source and ONNX model:"
+          ls -lh "$PROJECT_DIR/app/src/main/assets/units_tiles.onnx"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -40,6 +42,13 @@ jobs:
 
       - name: Build APK
         run: gradle -p "$PROJECT_DIR" assembleDebug
+
+      - name: Verify APK contains ONNX model
+        run: |
+          APK=$(find project -path '*/build/outputs/apk/debug/*.apk' | head -1)
+          test -n "$APK"
+          unzip -l "$APK" | grep -E 'assets/units_tiles.onnx|libonnxruntime'
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
