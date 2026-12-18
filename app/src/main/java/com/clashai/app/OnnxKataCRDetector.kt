@@ -42,7 +42,9 @@ internal class OnnxKataCRDetector(assets: AssetManager) : AutoCloseable {
             "king-tower", "queen-tower", "cannoneer-tower", "dagger-duchess-tower",
             "dagger-duchess-tower-bar", "tower-bar", "king-tower-bar", "bar",
             "bar-level", "clock", "emote", "elixir", "dirt", "axe", "bomb",
-            "goblin-ball", "tesla", "mortar", "barbarian-hut", "bomb-tower",
+            "goblin-ball", "evolution-symbol", "ice-spirit-evolution-symbol",
+            "phoenix-egg", "skeleton-king-bar", "royal-guardian",
+            "tesla", "mortar", "barbarian-hut", "bomb-tower",
             "cannon", "elixir-collector", "furnace", "goblin-cage", "goblin-drill",
             "goblin-hut", "inferno-tower", "tombstone", "x-bow"
         )
