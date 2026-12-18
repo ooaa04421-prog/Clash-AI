@@ -46,6 +46,7 @@ class OverlayCaptureService : Service() {
         private const val CROP_WIDTH = 352
         private const val CROP_HEIGHT = 480
         private const val INFERENCE_INTERVAL_MS = 180L
+        private const val SPELL_INFERENCE_INTERVAL_MS = 420L
     }
 
     private var projection: MediaProjection? = null
@@ -61,6 +62,10 @@ class OverlayCaptureService : Service() {
     private val playedEnemyCards = mutableListOf<String>()
     private val unitToCards = mutableMapOf<String, MutableList<String>>()
     private var detector: OnnxUnitDetector? = null
+    private var spellDetector: OnnxSpellDetector? = null
+    private var lastSpellInferenceAt = 0L
+    private val spellTracks = mutableListOf<SpellTrack>()
+    private val spellCardCooldowns = mutableMapOf<String, Long>()
 
     private data class UnitTrack(
         var name: String, val side: String,
@@ -72,6 +77,7 @@ class OverlayCaptureService : Service() {
         val nameScores: MutableMap<String, Float> = mutableMapOf()
     )
     private data class EnemyTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long, var hits: Int = 1, var maxConfidence: Float = 0f, var charged: Boolean = false)
+    private data class SpellTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long, var hits: Int = 1, var maxConfidence: Float = 0f, var charged: Boolean = false)
     private val unitTracks = mutableListOf<UnitTrack>()
     private val enemyTracks = mutableListOf<EnemyTrack>()
     private var estimatedElixir = 5f
@@ -129,6 +135,7 @@ class OverlayCaptureService : Service() {
     private fun startCapture(resultCode: Int, resultData: Intent) {
         try {
             detector = OnnxUnitDetector(assets)
+            spellDetector = try { OnnxSpellDetector(assets) } catch (_: Exception) { null }
             loadOpponentCardDatabase()
             analysisThread = HandlerThread("ClashAI-UnitAnalysis").apply { start() }
             analysisHandler = Handler(analysisThread!!.looper)
@@ -160,6 +167,14 @@ class OverlayCaptureService : Service() {
                     val raw = detector?.detect(makeModelInput(image)).orEmpty()
                     val detections = confirmDetections(raw, now)
                     updateElixirEstimate(detections, now)
+                    if (spellDetector != null && now - lastSpellInferenceAt >= SPELL_INFERENCE_INTERVAL_MS) {
+                        lastSpellInferenceAt = now
+                        try {
+                            updateSpellHistory(spellDetector?.detect(image).orEmpty(), now)
+                        } catch (_: Exception) {
+                            // A spell-model failure must never interrupt troop tracking.
+                        }
+                    }
                     showDetections(detections, image.width, image.height)
                 } catch (e: Exception) {
                     showAnalysisError(e.message ?: "تعذر تحليل الصورة")
@@ -340,6 +355,10 @@ class OverlayCaptureService : Service() {
             matches.size == 1 -> matches.first()
             else -> null
         } ?: return
+        appendEnemyCard(cardName)
+    }
+
+    private fun appendEnemyCard(cardName: String) {
         if (cardName in playedEnemyCards) return
         if (playedEnemyCards.size == 8) playedEnemyCards.removeAt(0)
         playedEnemyCards.add(cardName)
@@ -349,6 +368,44 @@ class OverlayCaptureService : Service() {
                 slot.text = value?.replace('_', ' ') ?: "—"
                 slot.alpha = if (value == null) 0.42f else 1f
                 slot.contentDescription = value ?: "خانة فارغة"
+            }
+        }
+    }
+
+    // Spell detections are only attributed to the opponent when their visible effect is
+    // in the upper arena half. This is a conservative screen-position heuristic, not proof.
+    private fun updateSpellHistory(detections: List<SpellDetection>, now: Long) {
+        spellTracks.removeAll { now - it.lastSeen > 1200L }
+        val used = mutableSetOf<Int>()
+        for (d in detections.filter { it.arenaY <= 0.48f }) {
+            val matchIndex = spellTracks.indices.firstOrNull { index ->
+                val t = spellTracks[index]
+                val distance = hypot((t.x - d.arenaX).toDouble(), (t.y - d.arenaY).toDouble())
+                index !in used && t.name == d.name && distance < 0.16 && now - t.lastSeen <= 1100L
+            }
+            val track = if (matchIndex == null) {
+                SpellTrack(d.name, d.arenaX, d.arenaY, now, maxConfidence = d.confidence).also {
+                    spellTracks.add(it)
+                }
+            } else {
+                used.add(matchIndex)
+                spellTracks[matchIndex].also {
+                    it.x = d.arenaX
+                    it.y = d.arenaY
+                    it.lastSeen = now
+                    it.hits++
+                    it.maxConfidence = maxOf(it.maxConfidence, d.confidence)
+                }
+            }
+            val confirmed = track.maxConfidence >= 0.86f ||
+                (track.hits >= 2 && track.maxConfidence >= 0.64f)
+            if (!track.charged && confirmed) {
+                track.charged = true
+                val last = spellCardCooldowns[d.name] ?: 0L
+                if (now - last >= 4500L) {
+                    spellCardCooldowns[d.name] = now
+                    appendEnemyCard(d.name)
+                }
             }
         }
     }
@@ -500,6 +557,7 @@ class OverlayCaptureService : Service() {
         imageReader?.close()
         projection?.stop()
         detector?.close()
+        spellDetector?.close()
         super.onDestroy()
     }
 }
