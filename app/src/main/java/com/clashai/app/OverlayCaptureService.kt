@@ -257,7 +257,7 @@ class OverlayCaptureService : Service() {
             setBackgroundColor(0xEE17231F.toInt())
         }
         val title = TextView(this).apply {
-            text = "إكسير الخصم غير متاح حتى التحقق"
+            text = "إكسير الخصم التقديري (تجريبي)"
             textSize = 14f
             setTextColor(0xFFFFFFFF.toInt())
         }
