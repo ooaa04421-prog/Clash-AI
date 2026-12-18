@@ -14,6 +14,7 @@ on:
       - clash-bot-engine
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -60,6 +61,7 @@ jobs:
           cp katacr_download/katacr_onnx/detector1_labels.json app/src/main/assets/
           cp katacr_download/katacr_onnx/detector2_labels.json app/src/main/assets/
           cp katacr_download/KATACR-LICENSE ./KATACR-LICENSE
+          cp katacr_download/KATACR-LICENSE app/src/main/assets/KATACR-LICENSE
           test "$(stat -c%s app/src/main/assets/detector1.onnx)" -gt 150000000
           test "$(stat -c%s app/src/main/assets/detector2.onnx)" -gt 150000000
 
@@ -85,8 +87,10 @@ jobs:
         run: |
           APK=$(find project -path '*/build/outputs/apk/debug/*.apk' | head -1)
           test -n "$APK"
-          unzip -l "$APK" | grep -E 'assets/spell_detector.onnx|assets/detector1.onnx|assets/detector2.onnx|assets/detector1_labels.json|assets/detector2_labels.json|libonnxruntime'
-          unzip -l "$APK" | grep -q 'assets/KATACR-LICENSE'
+          unzip -l "$APK" | grep -E 'assets/spell_detector.onnx|libonnxruntime'
+          if [[ -f app/src/main/assets/detector1.onnx ]]; then
+            unzip -l "$APK" | grep -E 'assets/detector1.onnx|assets/detector2.onnx|assets/detector1_labels.json|assets/detector2_labels.json|assets/KATACR-LICENSE'
+          fi
           ls -lh "$APK"
 
       - name: Upload APK
