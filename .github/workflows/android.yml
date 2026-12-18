@@ -7,6 +7,9 @@ on:
       - main
       - clash-bot-engine
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -28,6 +31,15 @@ jobs:
           PROJECT_DIR=$(find project -name settings.gradle -o -name settings.gradle.kts | head -1 | xargs dirname)
           echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
 
+      - name: Download spell detector model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p app/src/main/assets
+          gh release download v0.2-model --repo "$GITHUB_REPOSITORY" --pattern clash_v10_best.onnx --dir app/src/main/assets
+          mv app/src/main/assets/clash_v10_best.onnx app/src/main/assets/spell_detector.onnx
+          test "$(stat -c%s app/src/main/assets/spell_detector.onnx)" -gt 40000000
+
       - name: Apply Clash AI engine source
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main"
@@ -48,7 +60,7 @@ jobs:
         run: |
           APK=$(find project -path '*/build/outputs/apk/debug/*.apk' | head -1)
           test -n "$APK"
-          unzip -l "$APK" | grep -E 'assets/units_tiles.onnx|libonnxruntime'
+          unzip -l "$APK" | grep -E 'assets/units_tiles.onnx|assets/spell_detector.onnx|libonnxruntime'
           ls -lh "$APK"
 
       - name: Upload APK
