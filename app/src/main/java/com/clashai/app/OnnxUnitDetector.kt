@@ -144,6 +144,13 @@ class OnnxUnitDetector(
         "suspicious_bush",
         "bomb"
         )
+
+        // Buildings, spells and traps are not shown as battlefield troop markers.
+        private val NON_TROOP_UNITS = setOf(
+            "barbarian_hut", "bomb", "bomb_tower", "cannon", "elixir_collector",
+            "furnace", "giant_snowball", "goblin_cage", "goblin_drill", "goblin_hut",
+            "inferno_tower", "mortar", "tesla", "tombstone", "x_bow"
+        )
     }
 
     private val environment = OrtEnvironment.getEnvironment()
@@ -238,16 +245,20 @@ class OnnxUnitDetector(
             if (!tooClose) kept.add(candidate)
         }
 
-        return kept.map { item ->
-            val unitIndex = item.channel / 2
-            UnitDetectionResult(
-                name = UNITS[unitIndex],
-                side = if (item.channel % 2 == 0) "ally" else "enemy",
-                confidence = item.score,
-                x = item.footCol - 0.5f,
-                y = ROWS - 0.5f - item.footRow
-            )
-        }
+        return kept
+            .filter { candidate ->
+                UNITS[candidate.channel / 2] !in NON_TROOP_UNITS
+            }
+            .map { item ->
+                val unitIndex = item.channel / 2
+                UnitDetectionResult(
+                    name = UNITS[unitIndex],
+                    side = if (item.channel % 2 == 0) "ally" else "enemy",
+                    confidence = item.score,
+                    x = item.footCol - 0.5f,
+                    y = ROWS - 0.5f - item.footRow
+                )
+            }
     }
 
     override fun close() {
