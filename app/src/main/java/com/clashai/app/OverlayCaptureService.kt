@@ -71,7 +71,7 @@ class OverlayCaptureService : Service() {
         var showMarker: Boolean,
         val nameScores: MutableMap<String, Float> = mutableMapOf()
     )
-    private data class EnemyTrack(val name: String, var x: Float, var y: Float, var lastSeen: Long)
+    private data class EnemyTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long)
     private val unitTracks = mutableListOf<UnitTrack>()
     private val enemyTracks = mutableListOf<EnemyTrack>()
     private var estimatedElixir = 5f
