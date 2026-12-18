@@ -71,7 +71,8 @@ class OverlayCaptureService : Service() {
         var confidence: Float, var hits: Int,
         var lastSeen: Long,
         var showMarker: Boolean,
-        val nameScores: MutableMap<String, Float> = mutableMapOf()
+        val nameScores: MutableMap<String, Float> = mutableMapOf(),
+        val nameHits: MutableMap<String, Int> = mutableMapOf()
     )
     private data class EnemyTrack(var name: String, var x: Float, var y: Float, var lastSeen: Long, var hits: Int = 1, var maxConfidence: Float = 0f, var charged: Boolean = false, val nameScores: MutableMap<String, Float> = mutableMapOf())
     private val unitTracks = mutableListOf<UnitTrack>()
@@ -205,8 +206,8 @@ class OverlayCaptureService : Service() {
         return output
     }
 
-    // Track troops independently and keep their markers alive briefly through missed frames.
-    // Position smoothing and velocity prediction make each marker follow troop movement.
+    // Associate detections by motion and position, not by the detector's current class label.
+    // A single bad class prediction therefore cannot break a troop's track or move its marker.
     private fun confirmDetections(raw: List<UnitDetectionResult>, now: Long): List<UnitDetectionResult> {
         unitTracks.removeAll { now - it.lastSeen > 1100L }
         val used = mutableSetOf<Int>()
@@ -215,52 +216,59 @@ class OverlayCaptureService : Service() {
             val matchIndex = unitTracks.indices
                 .filter { index ->
                     val t = unitTracks[index]
-                    val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.7f)
+                    val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.85f)
                     val predictedX = t.x + t.vx * age
                     val predictedY = t.y + t.vy * age
                     val distance = hypot((predictedX - d.x).toDouble(), (predictedY - d.y).toDouble())
-                    val movementAllowance = (1.25f + hypot(t.vx.toDouble(), t.vy.toDouble()).toFloat() * age)
-                        .coerceIn(1.25f, 3.0f)
+                    val speed = hypot(t.vx.toDouble(), t.vy.toDouble()).toFloat()
+                    val gate = (1.7f + speed * age * 1.15f).coerceIn(1.7f, 3.4f)
                     index !in used && t.side == d.side &&
-                        now - t.lastSeen <= 1000L && distance < movementAllowance &&
-                        t.name == d.name
+                        now - t.lastSeen <= 850L && distance < gate
                 }
                 .minByOrNull { index ->
                     val t = unitTracks[index]
-                    val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.7f)
-                    hypot(
+                    val age = ((now - t.lastSeen).coerceAtLeast(0L) / 1000f).coerceAtMost(0.85f)
+                    val distance = hypot(
                         (t.x + t.vx * age - d.x).toDouble(),
                         (t.y + t.vy * age - d.y).toDouble()
-                    )
+                    ).toFloat()
+                    // A small preference for a matching class; class disagreement is not a rejection.
+                    distance + if (t.name == d.name) 0f else 0.22f
                 }
 
             if (matchIndex == null) {
                 val track = UnitTrack(d.name, d.side, d.x, d.y, 0f, 0f, d.confidence, 1, now, d.showMarker)
                 track.nameScores[d.name] = d.confidence
+                track.nameHits[d.name] = 1
                 unitTracks.add(track)
                 used.add(unitTracks.lastIndex)
             } else {
                 used.add(matchIndex)
                 val t = unitTracks[matchIndex]
                 val dt = ((now - t.lastSeen).coerceAtLeast(1L) / 1000f).coerceAtLeast(0.05f)
-                val measuredVx = ((d.x - t.x) / dt).coerceIn(-5f, 5f)
-                val measuredVy = ((d.y - t.y) / dt).coerceIn(-5f, 5f)
-                t.vx = t.vx * 0.45f + measuredVx * 0.55f
-                t.vy = t.vy * 0.45f + measuredVy * 0.55f
-                t.x = t.x * 0.18f + d.x * 0.82f
-                t.y = t.y * 0.18f + d.y * 0.82f
-                // Smooth track confidence so movement and one weak frame do not erase accumulated evidence.
-                t.confidence = (t.confidence * 0.75f + d.confidence * 0.25f)
+                val measuredVx = ((d.x - t.x) / dt).coerceIn(-6f, 6f)
+                val measuredVy = ((d.y - t.y) / dt).coerceIn(-6f, 6f)
+                t.vx = t.vx * 0.42f + measuredVx * 0.58f
+                t.vy = t.vy * 0.42f + measuredVy * 0.58f
+                // Keep the marker close to the latest measured footpoint to avoid visible lag.
+                t.x = t.x * 0.12f + d.x * 0.88f
+                t.y = t.y * 0.12f + d.y * 0.88f
+                t.confidence = (t.confidence * 0.72f + d.confidence * 0.28f)
                     .coerceAtLeast(t.confidence * 0.985f)
                     .coerceAtMost(0.99f)
                 t.showMarker = d.showMarker
+
+                // Accumulate class evidence over the life of this track; ignore isolated label flips.
                 t.nameScores.keys.toList().forEach { key ->
-                    t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.985f
+                    t.nameScores[key] = (t.nameScores[key] ?: 0f) * 0.99f
                 }
                 t.nameScores[d.name] = (t.nameScores[d.name] ?: 0f) + d.confidence
+                t.nameHits[d.name] = (t.nameHits[d.name] ?: 0) + 1
                 val bestName = t.nameScores.maxByOrNull { it.value }
                 val currentScore = t.nameScores[t.name] ?: 0f
-                if (bestName != null && (t.hits <= 2 || bestName.value >= currentScore * 1.55f)) {
+                val bestHits = bestName?.let { t.nameHits[it.key] } ?: 0
+                if (bestName != null && bestName.key != t.name &&
+                    bestHits >= 3 && bestName.value >= currentScore * 1.15f) {
                     t.name = bestName.key
                 }
                 t.hits++
@@ -269,14 +277,14 @@ class OverlayCaptureService : Service() {
         }
 
         return unitTracks.filter {
-            now - it.lastSeen <= 850L && (it.hits >= 2 || it.confidence >= 0.48f)
+            now - it.lastSeen <= 650L && (it.hits >= 2 || it.confidence >= 0.48f)
         }.map { t ->
             UnitDetectionResult(
                 name = t.name,
                 side = t.side,
                 confidence = t.confidence,
-                x = (t.x + t.vx * 0.12f).coerceIn(0f, 17.5f),
-                y = (t.y + t.vy * 0.12f).coerceIn(0f, 31.5f),
+                x = (t.x + t.vx * 0.08f).coerceIn(0f, 17.5f),
+                y = (t.y + t.vy * 0.08f).coerceIn(0f, 31.5f),
                 showMarker = t.showMarker
             )
         }
