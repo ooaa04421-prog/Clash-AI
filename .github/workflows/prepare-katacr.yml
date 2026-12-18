@@ -160,7 +160,7 @@ jobs:
         run: |
           mkdir -p project
           unzip Clash-AI-v0.1-source.zip -d project
-          PROJECT_DIR=$(find project \\( -name settings.gradle -o -name settings.gradle.kts \\) -print -quit | xargs dirname)
+          PROJECT_DIR=$(find project -name settings.gradle -print -quit | xargs dirname)
           test -n "$PROJECT_DIR"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
