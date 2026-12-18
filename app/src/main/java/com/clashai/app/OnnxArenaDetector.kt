@@ -30,7 +30,11 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
     companion object {
         private const val INPUT_SIZE = 800
         private const val CANDIDATE_COUNT = 13125
-        private const val CONFIDENCE_THRESHOLD = 0.43f
+
+        // The source model's published phone-frame evaluation uses 0.25.
+        // 0.43 discarded too many small/partly-obscured troops before tracking
+        // had a chance to confirm them across consecutive frames.
+        private const val CONFIDENCE_THRESHOLD = 0.25f
         private const val NMS_IOU_THRESHOLD = 0.55f
         private const val MAX_DETECTIONS = 40
 
