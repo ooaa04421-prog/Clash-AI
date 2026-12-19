@@ -63,12 +63,14 @@ internal class CardDatabase private constructor(
     }
 
     companion object {
+        // Model labels use these names; the local catalog stores the corresponding
+        // unit records under different canonical keys.
         private val ALIASES = mapOf(
-            "brawler" to "goblin_brawler",
-            "elixir_golem_large" to "elixir_golem_big",
-            "elixir_golem_medium" to "elixir_golem_mid",
-            "minipekka" to "mini_pekka",
-            "phoenix_large" to "phoenix_big"
+            "goblin_brawler" to "brawler",
+            "elixir_golem_big" to "elixir_golem_large",
+            "elixir_golem_mid" to "elixir_golem_medium",
+            "mini_pekka" to "minipekka",
+            "phoenix_big" to "phoenix_large"
         )
 
         fun load(assets: AssetManager): CardDatabase {
