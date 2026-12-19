@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - clash-ai-rebuild
+      - cr-vision-android-test
   workflow_dispatch:
 
 permissions:
