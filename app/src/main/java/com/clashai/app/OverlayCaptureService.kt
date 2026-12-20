@@ -139,21 +139,9 @@ class OverlayCaptureService : Service() {
             // the service's main thread: doing so can trigger an Android ANR.
             analysisThread = HandlerThread("ClashAI-UnitAnalysis").apply { start() }
             analysisHandler = Handler(analysisThread!!.looper)
-            analysisHandler!!.post {
-                try {
-                    // Prefer KataCR dual detection. Keep the previous detector as a runtime
-                    // fallback if either KataCR model or its label assets cannot initialize.
-                    kataDetector = try { OnnxKataCRDetector(assets) } catch (_: Exception) { null }
-                    if (kataDetector == null) {
-                        detector = OnnxArenaDetector(assets)
-                        unitDetector = OnnxUnitDetector(assets)
-                    }
-                    loadOpponentCardDatabase()
-                } catch (e: Exception) {
-                    showAnalysisError(e.message ?: "تعذر تحميل نماذج الكشف")
-                }
-            }
 
+            // Create the visible overlay before loading any large ONNX model.
+            // This keeps the controls available even if model initialization fails.
             val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, resultData)
             projection?.registerCallback(object : MediaProjection.Callback() {
@@ -197,14 +185,43 @@ class OverlayCaptureService : Service() {
                 }
             }, analysisHandler)
 
+            showOverlay(width, height)
+
             virtualDisplay = projection?.createVirtualDisplay(
                 "ClashAI-ScreenCapture", width, height, density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 imageReader?.surface, null, analysisHandler
             )
-            showOverlay(width, height)
-        } catch (e: Exception) {
-            showAnalysisError(e.message ?: "تعذر تشغيل محرك الكشف")
+
+            // Load models only after the overlay is already visible. A model failure
+            // must not terminate the capture service or remove the overlay.
+            analysisHandler?.post {
+                try {
+                    kataDetector = try {
+                        OnnxKataCRDetector(assets)
+                    } catch (modelError: Throwable) {
+                        showAnalysisError("تعذر تحميل نموذج KataCR: ${modelError.message ?: modelError.javaClass.simpleName}")
+                        null
+                    }
+                    if (kataDetector == null) {
+                        try {
+                            detector = OnnxArenaDetector(assets)
+                            unitDetector = OnnxUnitDetector(assets)
+                        } catch (fallbackError: Throwable) {
+                            detector?.close()
+                            detector = null
+                            unitDetector?.close()
+                            unitDetector = null
+                            showAnalysisError("الشريط يعمل، لكن تعذر تحميل نموذج الكشف: ${fallbackError.message ?: fallbackError.javaClass.simpleName}")
+                        }
+                    }
+                    try { loadOpponentCardDatabase() } catch (_: Throwable) { }
+                } catch (fatalModelError: Throwable) {
+                    showAnalysisError("الشريط يعمل دون التعرف على الجنود: ${fatalModelError.message ?: fatalModelError.javaClass.simpleName}")
+                }
+            }
+        } catch (e: Throwable) {
+            showAnalysisError("تعذر تشغيل التقاط الشاشة: ${e.message ?: e.javaClass.simpleName}")
             stopSelf()
         }
     }
@@ -594,7 +611,10 @@ class OverlayCaptureService : Service() {
     }
 
     private fun showAnalysisError(message: String) {
-        mainHandler.post { elixirText?.text = "خطأ في التحليل: $message" }
+        mainHandler.post {
+            elixirText?.text = message.take(180)
+            android.widget.Toast.makeText(applicationContext, message.take(180), android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -614,9 +634,14 @@ class OverlayCaptureService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.START }
-        windowManager?.addView(markerLayer, markerParams)
-        markersOverlay = markerLayer
-        markersView = markerLayer
+        try {
+            windowManager?.addView(markerLayer, markerParams)
+            markersOverlay = markerLayer
+            markersView = markerLayer
+        } catch (markerError: Throwable) {
+            markersView = null
+            showAnalysisError("تعذر إنشاء طبقة الجنود: ${markerError.message ?: markerError.javaClass.simpleName}")
+        }
 
         // Compact standalone elixir panel. No troop list or debug text in this panel.
         val root = LinearLayout(this).apply {
@@ -701,8 +726,13 @@ class OverlayCaptureService : Service() {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             y = dp(38)
         }
-        windowManager?.addView(root, panelParams)
-        overlay = root
+        try {
+            windowManager?.addView(root, panelParams)
+            overlay = root
+        } catch (panelError: Throwable) {
+            elixirText?.text = "تعذر إظهار الشريط: ${panelError.message ?: panelError.javaClass.simpleName}"
+            showAnalysisError("تعذر إظهار لوحة الشريط: ${panelError.message ?: panelError.javaClass.simpleName}")
+        }
     }
 
     private fun createNotificationChannel() {
