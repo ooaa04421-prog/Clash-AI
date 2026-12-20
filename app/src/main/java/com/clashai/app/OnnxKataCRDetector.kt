@@ -210,21 +210,22 @@ internal class OnnxKataCRDetector(assets: AssetManager) : AutoCloseable {
                 val modelB = ((cy + bh / 2f - geometry.padTop) / geometry.resizedHeight).coerceIn(0f, 1f)
                 if (modelR <= modelL || modelB <= modelT) continue
 
-                // Translate KataCR's original dataset crop into the coordinate crop
-                // already used by the overlay and tracker, preserving exact screen boxes.
-                val x = ((CROP_LEFT + modelX * (CROP_RIGHT - CROP_LEFT) - APP_CROP_LEFT) /
-                    APP_CROP_WIDTH).coerceIn(0f, 1f)
-                val y = ((CROP_TOP + modelY * (CROP_BOTTOM - CROP_TOP) - APP_CROP_TOP) /
-                    APP_CROP_HEIGHT).coerceIn(0f, 1f)
-                val l = ((CROP_LEFT + modelL * (CROP_RIGHT - CROP_LEFT) - APP_CROP_LEFT) /
-                    APP_CROP_WIDTH).coerceIn(0f, 1f)
-                val t = ((CROP_TOP + modelT * (CROP_BOTTOM - CROP_TOP) - APP_CROP_TOP) /
-                    APP_CROP_HEIGHT).coerceIn(0f, 1f)
-                val r = ((CROP_LEFT + modelR * (CROP_RIGHT - CROP_LEFT) - APP_CROP_LEFT) /
-                    APP_CROP_WIDTH).coerceIn(0f, 1f)
-                val b = ((CROP_TOP + modelB * (CROP_BOTTOM - CROP_TOP) - APP_CROP_TOP) /
-                    APP_CROP_HEIGHT).coerceIn(0f, 1f)
-                if (r <= l || b <= t) continue
+                // Map model-space boxes into the app's normalized arena crop.
+                val mapped = ArenaPostProcessor.mapBoxBetweenCrops(
+                    NormalizedArenaBox(modelX, modelY, modelL, modelT, modelR, modelB),
+                    NormalizedCrop(CROP_LEFT, CROP_TOP, CROP_RIGHT, CROP_BOTTOM),
+                    NormalizedCrop(
+                        APP_CROP_LEFT, APP_CROP_TOP,
+                        APP_CROP_LEFT + APP_CROP_WIDTH,
+                        APP_CROP_TOP + APP_CROP_HEIGHT
+                    )
+                ) ?: continue
+                val x = mapped.centerX
+                val y = mapped.centerY
+                val l = mapped.left
+                val t = mapped.top
+                val r = mapped.right
+                val b = mapped.bottom
 
                 val category = when {
                     rawName in SPELLS -> "spell"
