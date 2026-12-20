@@ -203,7 +203,7 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
                 )
             )
         }
-        return classAwareNms(candidates)
+        return ArenaPostProcessor.classAgnosticNms(candidates, NMS_IOU_THRESHOLD, MAX_DETECTIONS)
     }
 
     private fun classAwareNms(candidates: List<ArenaDetection>): List<ArenaDetection> {
