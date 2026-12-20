@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - clash-bot-engine
+      - architecture-stage-a
     paths:
       - ".github/workflows/prepare-katacr.yml"
       - "app/src/main/java/com/clashai/app/OverlayCaptureService.kt"
@@ -189,6 +190,8 @@ jobs:
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main"
           cp -R app/src/main/. "$PROJECT_DIR/app/src/main/"
+          mkdir -p "$PROJECT_DIR/app/src/test"
+          cp -R app/src/test/. "$PROJECT_DIR/app/src/test/"
           cp app/build.gradle "$PROJECT_DIR/app/build.gradle"
           rm -f "$PROJECT_DIR/app/src/main/assets/units_tiles.onnx"
           echo "APK detector assets:"
@@ -199,8 +202,11 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: Run Stage A arena post-processing unit tests
+        run: gradle -p "$PROJECT_DIR" :app:testDebugUnitTest
+
       - name: Build debug APK
-        run: gradle -p "$PROJECT_DIR" assembleDebug
+        run: gradle -p "$PROJECT_DIR" assembleDebug"
 
       - name: Verify APK includes both KataCR models
         run: |
