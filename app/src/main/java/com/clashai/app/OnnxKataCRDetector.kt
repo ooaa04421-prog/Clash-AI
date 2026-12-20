@@ -122,7 +122,7 @@ internal class OnnxKataCRDetector(assets: AssetManager) : AutoCloseable {
             val all = ArrayList<ArenaDetection>(MAX_DETECTIONS * 2)
             runDetector(session1, labels1, tensor, geometry, all)
             runDetector(session2, labels2, tensor, geometry, all)
-            return classAwareNms(all)
+            return ArenaPostProcessor.classAgnosticNms(all, NMS_IOU, MAX_DETECTIONS)
         } finally {
             tensor.close()
         }
