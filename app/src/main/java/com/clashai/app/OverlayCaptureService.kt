@@ -64,6 +64,8 @@ class OverlayCaptureService : Service() {
     private var detector: OnnxArenaDetector? = null
     private var kataDetector: OnnxKataCRDetector? = null
     private var unitDetector: OnnxUnitDetector? = null
+    // Load the legacy detector once, only when KataCR returns no troop detections.
+    private var fallbackInitializationAttempted = false
     private val spellTracks = mutableListOf<SpellTrack>()
     private val spellCardCooldowns = mutableMapOf<String, Long>()
 
@@ -166,17 +168,42 @@ class OverlayCaptureService : Service() {
                 }
                 lastInferenceAt = now
                 try {
-                    val arena = kataDetector?.detect(image) ?: detector?.detect(image).orEmpty()
-                    // KataCR predicts both class and friendly/enemy belong directly.
-                    // The older detector keeps its existing tile-assisted fallback path.
-                    val raw = if (kataDetector != null) {
-                        buildKataCRTroopDetections(arena)
+                    // Prefer KataCR, but do not treat an empty prediction as a successful
+                    // troop scan. In that case, lazily run the legacy arena detector.
+                    val kataArena = try {
+                        kataDetector?.detect(image).orEmpty()
+                    } catch (modelError: Throwable) {
+                        showAnalysisError("تعذر تحليل إطار KataCR: ${modelError.message ?: modelError.javaClass.simpleName}")
+                        emptyList()
+                    }
+                    val kataTroops = buildKataCRTroopDetections(kataArena)
+                    var fallbackArena: List<ArenaDetection> = emptyList()
+                    val raw = if (kataDetector == null) {
+                        fallbackArena = detector?.detect(image).orEmpty()
+                        buildVerifiedTroopDetections(fallbackArena, image)
+                    } else if (kataTroops.isNotEmpty()) {
+                        kataTroops
                     } else {
-                        buildVerifiedTroopDetections(arena, image)
+                        if (detector == null && !fallbackInitializationAttempted) {
+                            fallbackInitializationAttempted = true
+                            try {
+                                detector = OnnxArenaDetector(assets)
+                            } catch (fallbackError: Throwable) {
+                                showAnalysisError("لم يكتشف KataCR جنوداً وتعذر تشغيل النموذج الاحتياطي: ${fallbackError.message ?: fallbackError.javaClass.simpleName}")
+                            }
+                        }
+                        fallbackArena = try {
+                            detector?.detect(image).orEmpty()
+                        } catch (fallbackError: Throwable) {
+                            showAnalysisError("تعذر تشغيل الكشف الاحتياطي: ${fallbackError.message ?: fallbackError.javaClass.simpleName}")
+                            emptyList()
+                        }
+                        val fallbackTroops = buildVerifiedTroopDetections(fallbackArena, image)
+                        if (fallbackTroops.isNotEmpty()) fallbackTroops else kataTroops
                     }
                     val detections = confirmDetections(raw, now)
                     updateElixirEstimate(detections, now)
-                    updateSpellHistory(arena.filter { it.category == "spell" }, now)
+                    updateSpellHistory((kataArena + fallbackArena).filter { it.category == "spell" }, now)
                     showDetections(detections, image.width, image.height)
                 } catch (e: Exception) {
                     showAnalysisError(e.message ?: "تعذر تحليل الصورة")
