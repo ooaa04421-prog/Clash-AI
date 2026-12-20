@@ -69,6 +69,8 @@ jobs:
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main"
           cp -R app/src/main/. "$PROJECT_DIR/app/src/main/"
+          mkdir -p "$PROJECT_DIR/app/src/test"
+          cp -R app/src/test/. "$PROJECT_DIR/app/src/test/"
           cp app/build.gradle "$PROJECT_DIR/app/build.gradle"
           # The KataCR path no longer loads the optional tile model; omit it from the APK.
           rm -f "$PROJECT_DIR/app/src/main/assets/units_tiles.onnx"
@@ -79,6 +81,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Run arena post-processing unit tests
+        run: gradle -p "$PROJECT_DIR" :app:testDebugUnitTest
 
       - name: Build APK
         run: gradle -p "$PROJECT_DIR" assembleDebug
