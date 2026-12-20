@@ -206,7 +206,7 @@ jobs:
         run: gradle -p "$PROJECT_DIR" :app:testDebugUnitTest
 
       - name: Build debug APK
-        run: gradle -p "$PROJECT_DIR" assembleDebug"
+        run: gradle -p "$PROJECT_DIR" assembleDebug
 
       - name: Verify APK includes both KataCR models
         run: |
