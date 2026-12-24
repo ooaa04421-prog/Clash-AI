@@ -1,0 +1,5 @@
+Models on branch work-v8-local / work-v8:
+- best_185.onnx / spell_detector.onnx: YOLOv8n 185-class arena detector exported from best_185.pt (v8).
+- units_tiles.onnx: legacy optional tile verifier (unchanged).
+- KataCR detector1/2: optional; not required when v8 loads.
+Do not delete older release assets until device validation succeeds.

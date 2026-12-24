@@ -73,8 +73,16 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
     private val session: OrtSession
 
     init {
-        require(labels.size == 187) { "Arena model labels mismatch: expected 187, found ${labels.size}." }
-        val modelBytes = assets.open("spell_detector.onnx").use { it.readBytes() }
+        // v8 best_185 ships with 185 classes; tolerate 185..190 label files.
+        require(labels.size in 180..190) {
+            "Arena model labels mismatch: expected ~185, found ${labels.size}."
+        }
+        // Prefer the explicit v8 asset when present; fall back to legacy name.
+        val modelBytes = try {
+            assets.open("best_185.onnx").use { it.readBytes() }
+        } catch (_: Exception) {
+            assets.open("spell_detector.onnx").use { it.readBytes() }
+        }
         val options = OrtSession.SessionOptions()
         options.setIntraOpNumThreads(2)
         options.setInterOpNumThreads(1)

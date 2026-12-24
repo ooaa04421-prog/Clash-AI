@@ -170,40 +170,31 @@ class OverlayCaptureService : Service() {
                 try {
                     // Prefer KataCR, but do not treat an empty prediction as a successful
                     // troop scan. In that case, lazily run the legacy arena detector.
-                    val kataArena = try {
-                        kataDetector?.detect(image).orEmpty()
+                    // Primary: local v8 YOLO arena detector. KataCR remains optional supplement.
+                    var arenaDetections: List<ArenaDetection> = emptyList()
+                    try {
+                        arenaDetections = detector?.detect(image).orEmpty()
                     } catch (modelError: Throwable) {
-                        showAnalysisError("تعذر تحليل إطار KataCR: ${modelError.message ?: modelError.javaClass.simpleName}")
-                        emptyList()
+                        showAnalysisError(
+                            "تعذر تحليل إطار v8: ${modelError.message ?: modelError.javaClass.simpleName}"
+                        )
                     }
-                    val kataTroops = buildKataCRTroopDetections(kataArena)
-                    var fallbackArena: List<ArenaDetection> = emptyList()
-                    val raw = if (kataDetector == null) {
-                        fallbackArena = detector?.detect(image).orEmpty()
-                        buildVerifiedTroopDetections(fallbackArena, image)
-                    } else if (kataTroops.isNotEmpty()) {
-                        kataTroops
-                    } else {
-                        if (detector == null && !fallbackInitializationAttempted) {
-                            fallbackInitializationAttempted = true
-                            try {
-                                detector = OnnxArenaDetector(assets)
-                            } catch (fallbackError: Throwable) {
-                                showAnalysisError("لم يكتشف KataCR جنوداً وتعذر تشغيل النموذج الاحتياطي: ${fallbackError.message ?: fallbackError.javaClass.simpleName}")
-                            }
-                        }
-                        fallbackArena = try {
-                            detector?.detect(image).orEmpty()
-                        } catch (fallbackError: Throwable) {
-                            showAnalysisError("تعذر تشغيل الكشف الاحتياطي: ${fallbackError.message ?: fallbackError.javaClass.simpleName}")
+                    var raw = buildVerifiedTroopDetections(arenaDetections, image)
+                    if (raw.isEmpty() && kataDetector != null) {
+                        val kataArena = try {
+                            kataDetector?.detect(image).orEmpty()
+                        } catch (_: Throwable) {
                             emptyList()
                         }
-                        val fallbackTroops = buildVerifiedTroopDetections(fallbackArena, image)
-                        if (fallbackTroops.isNotEmpty()) fallbackTroops else kataTroops
+                        val kataTroops = buildKataCRTroopDetections(kataArena)
+                        if (kataTroops.isNotEmpty()) {
+                            raw = kataTroops
+                            arenaDetections = kataArena
+                        }
                     }
                     val detections = confirmDetections(raw, now)
                     updateElixirEstimate(detections, now)
-                    updateSpellHistory((kataArena + fallbackArena).filter { it.category == "spell" }, now)
+                    updateSpellHistory(arenaDetections.filter { it.category == "spell" }, now)
                     showDetections(detections, image.width, image.height)
                 } catch (e: Exception) {
                     showAnalysisError(e.message ?: "تعذر تحليل الصورة")
@@ -224,23 +215,26 @@ class OverlayCaptureService : Service() {
             // must not terminate the capture service or remove the overlay.
             analysisHandler?.post {
                 try {
+                    // Primary path: local v8 arena YOLO (best_185 / spell_detector.onnx).
+                    try {
+                        detector = OnnxArenaDetector(assets)
+                    } catch (primaryError: Throwable) {
+                        detector?.close()
+                        detector = null
+                        showAnalysisError(
+                            "تعذر تحميل كاشف الساحة v8: ${primaryError.message ?: primaryError.javaClass.simpleName}"
+                        )
+                    }
+                    try {
+                        unitDetector = OnnxUnitDetector(assets)
+                    } catch (_: Throwable) {
+                        unitDetector?.close()
+                        unitDetector = null
+                    }
                     kataDetector = try {
                         OnnxKataCRDetector(assets)
-                    } catch (modelError: Throwable) {
-                        showAnalysisError("تعذر تحميل نموذج KataCR: ${modelError.message ?: modelError.javaClass.simpleName}")
+                    } catch (_: Throwable) {
                         null
-                    }
-                    if (kataDetector == null) {
-                        try {
-                            detector = OnnxArenaDetector(assets)
-                            unitDetector = OnnxUnitDetector(assets)
-                        } catch (fallbackError: Throwable) {
-                            detector?.close()
-                            detector = null
-                            unitDetector?.close()
-                            unitDetector = null
-                            showAnalysisError("الشريط يعمل، لكن تعذر تحميل نموذج الكشف: ${fallbackError.message ?: fallbackError.javaClass.simpleName}")
-                        }
                     }
                     try { loadOpponentCardDatabase() } catch (_: Throwable) { }
                 } catch (fatalModelError: Throwable) {

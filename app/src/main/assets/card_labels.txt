@@ -183,5 +183,3 @@ raging-prince
 rocket-silo
 ronin
 baby-goblin
-minion-giant
-skeleton-army-evolution
