@@ -32,12 +32,10 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
         private const val INPUT_SIZE = 800
         private const val CANDIDATE_COUNT = 13125
 
-        // The source model's published phone-frame evaluation uses 0.25.
-        // 0.43 discarded too many small/partly-obscured troops before tracking
-        // had a chance to confirm them across consecutive frames.
-        private const val CONFIDENCE_THRESHOLD = 0.25f
-        private const val NMS_IOU_THRESHOLD = 0.55f
-        private const val MAX_DETECTIONS = 40
+        // Real-match audit: many true troops score 0.18-0.35; 0.25 hid them before tracking.
+        private const val CONFIDENCE_THRESHOLD = 0.18f
+        private const val NMS_IOU_THRESHOLD = 0.50f
+        private const val MAX_DETECTIONS = 50
 
         private val SPELL_NAMES = setOf(
             "arrows", "barbarian-barrel", "clone", "earthquake", "fireball",
