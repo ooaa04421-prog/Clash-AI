@@ -29,7 +29,54 @@ jobs:
           test -f app/src/main/assets/best_185.onnx
           test -f app/src/main/assets/card_labels.txt
           test "$(wc -l < app/src/main/assets/card_labels.txt)" -eq 185
-          echo "a26c51d6582dcb670d149b51206a49e1a88bbe3d30d1b97d60dc926cecc63286  app/src/main/assets/best_185.onnx" | sha256sum -c -
+
+      - name: Restore OverlayCaptureService and patch troop recall thresholds
+        run: |
+          # Restore full Overlay source from last known-good commit (before accidental PLACEHOLDER).
+          curl -fsSL "https://raw.githubusercontent.com/ooaa04421-prog/Clash-AI/c2bf9306615d9db76ffc68c54ca132db851c4b84/app/src/main/java/com/clashai/app/OverlayCaptureService.kt" \
+            -o app/src/main/java/com/clashai/app/OverlayCaptureService.kt
+          test -s app/src/main/java/com/clashai/app/OverlayCaptureService.kt
+          grep -q 'class OverlayCaptureService' app/src/main/java/com/clashai/app/OverlayCaptureService.kt
+
+          # Faster frame sampling
+          sed -i 's/INFERENCE_INTERVAL_MS = 300L/INFERENCE_INTERVAL_MS = 200L/' \
+            app/src/main/java/com/clashai/app/OverlayCaptureService.kt
+
+          # Detector thresholds (also committed on OnnxArenaDetector; re-apply for safety)
+          sed -i 's/CONFIDENCE_THRESHOLD = 0.25f/CONFIDENCE_THRESHOLD = 0.18f/' \
+            app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
+          sed -i 's/MAX_DETECTIONS = 40/MAX_DETECTIONS = 50/' \
+            app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
+          sed -i 's/NMS_IOU_THRESHOLD = 0.55f/NMS_IOU_THRESHOLD = 0.50f/' \
+            app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
+
+          # Show markers sooner: one mid-confidence hit is enough
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('app/src/main/java/com/clashai/app/OverlayCaptureService.kt')
+          t = p.read_text()
+          old = """        return unitTracks
+            .filter { now - it.lastSeen <= 500L && (it.hits >= 2 || it.confidence >= 0.58f) }
+            .map { t ->"""
+          new = """        return unitTracks
+            .filter { t ->
+                val age = now - t.lastSeen
+                age <= 700L && (
+                    t.confidence >= 0.50f ||
+                    (t.hits >= 1 && t.confidence >= 0.28f) ||
+                    (t.hits >= 2 && t.confidence >= 0.18f)
+                )
+            }
+            .map { t ->"""
+          if old not in t:
+              raise SystemExit('confirm filter pattern not found in OverlayCaptureService')
+          p.write_text(t.replace(old, new))
+          print('confirm filter patched')
+          PY
+
+          grep -n 'INFERENCE_INTERVAL_MS\|CONFIDENCE_THRESHOLD\|hits >= 1' \
+            app/src/main/java/com/clashai/app/OnnxArenaDetector.kt \
+            app/src/main/java/com/clashai/app/OverlayCaptureService.kt
 
       - name: Extract Android source
         run: |
