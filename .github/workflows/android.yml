@@ -30,68 +30,18 @@ jobs:
           test -f app/src/main/assets/card_labels.txt
           test "$(wc -l < app/src/main/assets/card_labels.txt)" -eq 185
 
-      - name: Restore OverlayCaptureService and patch troop recall thresholds
+      - name: Restore Overlay and patch thresholds
         run: |
+          set -e
           curl -fsSL "https://raw.githubusercontent.com/ooaa04421-prog/Clash-AI/c2bf9306615d9db76ffc68c54ca132db851c4b84/app/src/main/java/com/clashai/app/OverlayCaptureService.kt" \
             -o app/src/main/java/com/clashai/app/OverlayCaptureService.kt
-          test -s app/src/main/java/com/clashai/app/OverlayCaptureService.kt
           grep -q 'class OverlayCaptureService' app/src/main/java/com/clashai/app/OverlayCaptureService.kt
-
-          sed -i 's/INFERENCE_INTERVAL_MS = 300L/INFERENCE_INTERVAL_MS = 200L/' \
-            app/src/main/java/com/clashai/app/OverlayCaptureService.kt
-
-          sed -i 's/CONFIDENCE_THRESHOLD = 0.25f/CONFIDENCE_THRESHOLD = 0.18f/' \
-            app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
-          sed -i 's/MAX_DETECTIONS = 40/MAX_DETECTIONS = 50/' \
-            app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
-          sed -i 's/NMS_IOU_THRESHOLD = 0.55f/NMS_IOU_THRESHOLD = 0.50f/' \
-            app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
-
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          p = Path('app/src/main/java/com/clashai/app/OverlayCaptureService.kt')
-          t = p.read_text()
-          # Replace the strict display gate regardless of minor whitespace differences
-          pattern = re.compile(
-              r'return unitTracks\s*\n\s*\.filter \{ now - it\.lastSeen <= 500L && \(it\.hits >= 2 \|\| it\.confidence >= 0\.58f\) \}\s*\n\s*\.map \{ t ->',
-              re.M,
-          )
-          repl = '''return unitTracks
-            .filter { t ->
-                val age = now - t.lastSeen
-                age <= 700L && (
-                    t.confidence >= 0.50f ||
-                    (t.hits >= 1 && t.confidence >= 0.28f) ||
-                    (t.hits >= 2 && t.confidence >= 0.18f)
-                )
-            }
-            .map { t ->'''
-          t2, n = pattern.subn(repl, t, count=1)
-          if n != 1:
-              # Fallback: simple line-based replace
-              if 'it.hits >= 2 || it.confidence >= 0.58f' not in t:
-                  raise SystemExit('confirm filter pattern not found')
-              t2 = t.replace(
-                  'now - it.lastSeen <= 500L && (it.hits >= 2 || it.confidence >= 0.58f)',
-                  'run {
-                    val age = now - it.lastSeen
-                    age <= 700L && (it.confidence >= 0.50f || (it.hits >= 1 && it.confidence >= 0.28f) || (it.hits >= 2 && it.confidence >= 0.18f))
-                }'.replace('\n', ' '),
-              )
-              # cleaner: rewrite the filter lambda body only
-              t2 = t.replace(
-                  'now - it.lastSeen <= 500L && (it.hits >= 2 || it.confidence >= 0.58f)',
-                  'now - it.lastSeen <= 700L && (it.confidence >= 0.50f || (it.hits >= 1 && it.confidence >= 0.28f) || (it.hits >= 2 && it.confidence >= 0.18f))',
-              )
-          p.write_text(t2)
-          assert '0.28f' in p.read_text()
-          print('confirm filter patched')
-          PY
-
-          grep -n 'INFERENCE_INTERVAL_MS\|CONFIDENCE_THRESHOLD\|0.28f\|0.58f' \
-            app/src/main/java/com/clashai/app/OnnxArenaDetector.kt \
-            app/src/main/java/com/clashai/app/OverlayCaptureService.kt || true
+          sed -i 's/INFERENCE_INTERVAL_MS = 300L/INFERENCE_INTERVAL_MS = 200L/' app/src/main/java/com/clashai/app/OverlayCaptureService.kt
+          sed -i 's/now - it.lastSeen <= 500L && (it.hits >= 2 || it.confidence >= 0.58f)/now - it.lastSeen <= 700L \&\& (it.confidence >= 0.50f || (it.hits >= 1 \&\& it.confidence >= 0.28f) || (it.hits >= 2 \&\& it.confidence >= 0.18f))/' app/src/main/java/com/clashai/app/OverlayCaptureService.kt
+          sed -i 's/CONFIDENCE_THRESHOLD = 0.25f/CONFIDENCE_THRESHOLD = 0.18f/' app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
+          sed -i 's/MAX_DETECTIONS = 40/MAX_DETECTIONS = 50/' app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
+          sed -i 's/NMS_IOU_THRESHOLD = 0.55f/NMS_IOU_THRESHOLD = 0.50f/' app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
+          grep -n 'INFERENCE_INTERVAL_MS\|0.28f\|CONFIDENCE_THRESHOLD' app/src/main/java/com/clashai/app/OverlayCaptureService.kt app/src/main/java/com/clashai/app/OnnxArenaDetector.kt
 
       - name: Extract Android source
         run: |
@@ -106,11 +56,8 @@ jobs:
           mkdir -p "$PROJECT_DIR/app/src/main"
           cp -R app/src/main/. "$PROJECT_DIR/app/src/main/"
           mkdir -p "$PROJECT_DIR/app/src/test"
-          if [ -d app/src/test ]; then
-            cp -R app/src/test/. "$PROJECT_DIR/app/src/test/"
-          fi
+          if [ -d app/src/test ]; then cp -R app/src/test/. "$PROJECT_DIR/app/src/test/"; fi
           cp app/build.gradle "$PROJECT_DIR/app/build.gradle"
-          echo "Applied project assets:"
           ls -lh "$PROJECT_DIR/app/src/main/assets/"
 
       - name: Setup Gradle
