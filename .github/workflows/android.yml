@@ -37,11 +37,9 @@ jobs:
             -o app/src/main/java/com/clashai/app/OverlayCaptureService.kt
           grep -q 'class OverlayCaptureService' app/src/main/java/com/clashai/app/OverlayCaptureService.kt
           sed -i 's/INFERENCE_INTERVAL_MS = 300L/INFERENCE_INTERVAL_MS = 200L/' app/src/main/java/com/clashai/app/OverlayCaptureService.kt
-          sed -i 's/now - it.lastSeen <= 500L && (it.hits >= 2 || it.confidence >= 0.58f)/now - it.lastSeen <= 700L \&\& (it.confidence >= 0.50f || (it.hits >= 1 \&\& it.confidence >= 0.28f) || (it.hits >= 2 \&\& it.confidence >= 0.18f))/' app/src/main/java/com/clashai/app/OverlayCaptureService.kt
-          sed -i 's/CONFIDENCE_THRESHOLD = 0.25f/CONFIDENCE_THRESHOLD = 0.18f/' app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
-          sed -i 's/MAX_DETECTIONS = 40/MAX_DETECTIONS = 50/' app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
-          sed -i 's/NMS_IOU_THRESHOLD = 0.55f/NMS_IOU_THRESHOLD = 0.50f/' app/src/main/java/com/clashai/app/OnnxArenaDetector.kt || true
-          grep -n 'INFERENCE_INTERVAL_MS\|0.28f\|CONFIDENCE_THRESHOLD' app/src/main/java/com/clashai/app/OverlayCaptureService.kt app/src/main/java/com/clashai/app/OnnxArenaDetector.kt
+          sed -i 's/now - it.lastSeen <= 500L && (it.hits >= 2 || it.confidence >= 0.58f)/now - it.lastSeen <= 700L \&\& (it.confidence >= 0.55f || (it.hits >= 2 \&\& it.confidence >= 0.22f))/' app/src/main/java/com/clashai/app/OverlayCaptureService.kt
+          grep -n 'INFERENCE_INTERVAL_MS\|0.22f\|0.55f' app/src/main/java/com/clashai/app/OverlayCaptureService.kt
+          grep -n 'arenaY > 0.82f' app/src/main/java/com/clashai/app/OnnxArenaDetector.kt
 
       - name: Extract Android source
         run: |
