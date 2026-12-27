@@ -23,16 +23,10 @@ internal data class ArenaDetection(
     val side: String = "unknown"
 )
 
-/**
- * One local YOLO detector for the full arena. It returns real object boxes,
- * then the service separates troop and spell detections for their own tracking.
- */
 internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
     companion object {
         private const val INPUT_SIZE = 800
         private const val CANDIDATE_COUNT = 13125
-
-        // Real-match audit: many true troops score 0.18-0.35; 0.25 hid them before tracking.
         private const val CONFIDENCE_THRESHOLD = 0.18f
         private const val NMS_IOU_THRESHOLD = 0.50f
         private const val MAX_DETECTIONS = 50
@@ -71,11 +65,9 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
     private val session: OrtSession
 
     init {
-        // v8 best_185 ships with 185 classes; tolerate 185..190 label files.
         require(labels.size in 180..190) {
             "Arena model labels mismatch: expected ~185, found ${labels.size}."
         }
-        // Prefer the explicit v8 asset when present; fall back to legacy name.
         val modelBytes = try {
             assets.open("best_185.onnx").use { it.readBytes() }
         } catch (_: Exception) {
@@ -187,6 +179,8 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
             val arenaX = (cx - geometry.padLeft) / geometry.resizedWidth
             val arenaY = (cy - geometry.padTop) / geometry.resizedHeight
             if (arenaX !in 0f..1f || arenaY !in 0f..1f) continue
+            // Gift-border decorations sit below the battlefield and were labeled minion.
+            if (category == "troop" && arenaY > 0.82f) continue
 
             val left = ((cx - boxWidth / 2f - geometry.padLeft) / geometry.resizedWidth).coerceIn(0f, 1f)
             val top = ((cy - boxHeight / 2f - geometry.padTop) / geometry.resizedHeight).coerceIn(0f, 1f)
@@ -210,21 +204,6 @@ internal class OnnxArenaDetector(assets: AssetManager) : AutoCloseable {
             )
         }
         return ArenaPostProcessor.classAgnosticNms(candidates, NMS_IOU_THRESHOLD, MAX_DETECTIONS)
-    }
-
-    private fun classAwareNms(candidates: List<ArenaDetection>): List<ArenaDetection> {
-        val remaining = candidates.sortedByDescending { it.confidence }.toMutableList()
-        val kept = ArrayList<ArenaDetection>()
-        while (remaining.isNotEmpty() && kept.size < MAX_DETECTIONS) {
-            val best = remaining.removeAt(0)
-            kept.add(best)
-            val iterator = remaining.iterator()
-            while (iterator.hasNext()) {
-                val other = iterator.next()
-                if (best.name == other.name && iou(best, other) > NMS_IOU_THRESHOLD) iterator.remove()
-            }
-        }
-        return kept
     }
 
     private fun iou(a: ArenaDetection, b: ArenaDetection): Float {
